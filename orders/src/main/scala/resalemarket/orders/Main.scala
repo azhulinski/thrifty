@@ -1,0 +1,23 @@
+package resalemarket.orders
+
+import cats.effect.{IO, IOApp}
+import org.typelevel.log4cats.LoggerFactory
+import org.typelevel.log4cats.slf4j.Slf4jFactory
+import pureconfig.ConfigReader
+import resalemarket.common.config.ConfigLoader
+import resalemarket.common.db.{Database, DbConfig}
+import resalemarket.common.http.{HttpConfig, ServiceRuntime}
+
+final case class OrdersConfig(http: HttpConfig, db: DbConfig) derives ConfigReader
+
+object Main extends IOApp.Simple:
+
+  given LoggerFactory[IO] = Slf4jFactory.create[IO]
+
+  def run: IO[Unit] =
+    val app = for
+      config <- ConfigLoader.load[OrdersConfig].toResource
+      xa     <- Database.transactor(config.db)
+      _      <- ServiceRuntime.httpServer("orders", config.http, List(Database.readinessCheck(xa)))
+    yield ()
+    app.useForever
