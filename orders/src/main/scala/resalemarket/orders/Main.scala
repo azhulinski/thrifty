@@ -6,7 +6,7 @@ import org.typelevel.log4cats.slf4j.Slf4jFactory
 import pureconfig.ConfigReader
 import resalemarket.common.config.ConfigLoader
 import resalemarket.common.db.{Database, DbConfig}
-import resalemarket.common.http.{HttpConfig, ServiceRuntime}
+import resalemarket.common.http.{HttpConfig, HttpServer}
 
 final case class OrdersConfig(http: HttpConfig, db: DbConfig) derives ConfigReader
 
@@ -18,6 +18,6 @@ object Main extends IOApp.Simple:
     val app = for
       config <- ConfigLoader.load[OrdersConfig].toResource
       xa     <- Database.transactor(config.db)
-      _      <- ServiceRuntime.httpServer("orders", config.http, List(Database.readinessCheck(xa)))
+      _      <- HttpServer.withStandardRoutes("orders", config.http, List(Database.readinessCheck(xa)))
     yield ()
     app.useForever

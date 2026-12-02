@@ -8,7 +8,28 @@ Design decisions are recorded as ADRs in [`docs/adr`](docs/adr).
 
 ## Status
 
-Stage 0 (project skeleton and local infrastructure) is done. Every service starts, exposes `GET /health` and `GET /ready`, and has no domain endpoints yet.
+| Stage | What exists |
+| --- | --- |
+| 0. Skeleton | multi-module build, Docker Compose infrastructure, `/health` and `/ready` on every service, CI |
+| 1. Listings | listings CRUD, keyset pagination, reserve / release / mark-sold that can sell a listing at most once and are idempotent per order ([ADR 0002](docs/adr/0002-preventing-double-selling.md)) |
+
+Orders, payments-mock and feed are still skeletons.
+
+## Listings API
+
+| Method and path | Purpose | Responses |
+| --- | --- | --- |
+| `POST /listings` | create (`sellerId`, `title`, `description`, `price`, `currency`) | `201` + `Location`, `400` |
+| `GET /listings/{id}` | read | `200`, `404` |
+| `GET /listings?sellerId=&status=&limit=&cursor=` | list newest first; pass `nextCursor` as `cursor` for the next page; `limit` 1–100, default 20 | `200`, `400` |
+| `PATCH /listings/{id}` | change title, description, price or currency; only while `AVAILABLE` | `200`, `400`, `404`, `409` |
+| `POST /listings/{id}/reserve` | internal: `{"orderId": …}`; returns the listing including `price` and `currency` | `200`, `404`, `409` |
+| `POST /listings/{id}/release` | internal: only the reserving order can release | `200`, `404`, `409` |
+| `POST /listings/{id}/mark-sold` | internal: only the reserving order can mark it sold | `200`, `404`, `409` |
+
+The three internal commands are idempotent per `orderId`: repeating a call returns `200` and changes nothing. Errors are [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) (`application/problem+json`) with a stable `type`, for example `/problems/listing-not-available` with `currentStatus`.
+
+Ready-made requests for IntelliJ's HTTP client are in [`http/listings.http`](http/listings.http).
 
 ## Architecture
 
@@ -59,6 +80,8 @@ curl localhost:8081/health   # {"status":"UP"}: the process is alive
 curl localhost:8081/ready    # 200 when dependencies answer, 503 with details otherwise
 ```
 
+Listings applies its Flyway migrations on startup, in the background with retries. `/ready` stays `503` until they finish, so the service can start before PostgreSQL is up.
+
 Reset all local data (needed after changing `docker/postgres/init`, which runs only on an empty volume):
 
 ```bash
@@ -72,7 +95,7 @@ Each service reads `src/main/resources/application.conf`. Every setting can be o
 | Variable | Applies to | Meaning |
 | --- | --- | --- |
 | `HTTP_HOST`, `HTTP_PORT`, `HTTP_SHUTDOWN_TIMEOUT` | all | HTTP server bind address and graceful-shutdown drain time |
-| `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE`, `DB_CONNECTION_TIMEOUT` | listings, orders | PostgreSQL connection |
+| `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE`, `DB_CONNECTION_TIMEOUT` | listings, orders | PostgreSQL connection (the schema is fixed per service) |
 | `DYNAMODB_ENDPOINT` | feed | emulator URL; set it to an empty string to use real AWS |
 | `AWS_REGION` | feed | AWS region |
 | `LOG_LEVEL` | all | root log level (default `INFO`) |

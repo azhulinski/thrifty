@@ -58,7 +58,6 @@ object Dependencies {
   val testDeps = Seq(
     "org.scalameta" %% "munit"                           % V.munit           % Test,
     "org.typelevel" %% "munit-cats-effect"               % V.munitCE         % Test,
-    "com.dimafeng"  %% "testcontainers-scala-munit"      % V.testcontainersS % Test,
     "com.dimafeng"  %% "testcontainers-scala-postgresql" % V.testcontainersS % Test
   )
 }
