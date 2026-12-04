@@ -4,26 +4,35 @@ import cats.effect.IO
 import cats.syntax.all.*
 import doobie.*
 import doobie.implicits.*
+import resalemarket.common.CorrelationId
+import resalemarket.common.outbox.Outbox
 import resalemarket.listings.db.ListingSql
 import resalemarket.listings.domain.*
 
 import java.util.UUID
 
 trait ListingService:
-  def create(listing: NewListing): IO[Listing]
+  def create(listing: NewListing)(using CorrelationId): IO[Listing]
   def get(id: UUID): IO[Either[ListingError, Listing]]
   def list(query: ListingQuery): IO[Page[Listing]]
-  def update(id: UUID, patch: ListingPatch): IO[Either[ListingError, Listing]]
-  def execute(id: UUID, command: ListingCommand): IO[Either[ListingError, Listing]]
+  def update(id: UUID, patch: ListingPatch)(using CorrelationId): IO[Either[ListingError, Listing]]
+  def execute(id: UUID, command: ListingCommand)(using CorrelationId): IO[Either[ListingError, Listing]]
 
 object ListingService:
 
   private val MaxAttempts = 3
 
-  def apply(xa: Transactor[IO]): ListingService = new ListingService:
+  /** Every successful change writes its event to `outboxTable` in the same transaction; idempotent repeats write none.
+    */
+  def apply(xa: Transactor[IO], outboxTable: String = "outbox"): ListingService = new ListingService:
 
-    def create(listing: NewListing): IO[Listing] =
-      IO.randomUUID.flatMap(id => ListingSql.insert(id, listing).transact(xa))
+    private def publish(event: ListingEvent, eventId: UUID)(using cid: CorrelationId): ConnectionIO[Unit] =
+      Outbox.insert(outboxTable, ListingEvent.envelope(event, eventId, cid))
+
+    def create(listing: NewListing)(using CorrelationId): IO[Listing] =
+      (IO.randomUUID, IO.randomUUID).flatMapN { (id, eventId) =>
+        ListingSql.insert(id, listing).flatTap(l => publish(ListingEvent.created(l), eventId)).transact(xa)
+      }
 
     def get(id: UUID): IO[Either[ListingError, Listing]] =
       ListingSql.find(id).transact(xa).map(_.toRight(ListingError.NotFound))
@@ -34,17 +43,26 @@ object ListingService:
         Page(items, Option.when(rows.sizeIs > query.limit)(Cursor.of(items.last)))
       }
 
-    def update(id: UUID, patch: ListingPatch): IO[Either[ListingError, Listing]] =
-      updateTx(id, patch, MaxAttempts).transact(xa)
+    def update(id: UUID, patch: ListingPatch)(using CorrelationId): IO[Either[ListingError, Listing]] =
+      IO.randomUUID.flatMap { eventId =>
+        updateTx(id, patch, MaxAttempts, l => publish(ListingEvent.updated(l), eventId)).transact(xa)
+      }
 
-    def execute(id: UUID, command: ListingCommand): IO[Either[ListingError, Listing]] =
-      executeTx(id, command, MaxAttempts).transact(xa)
+    def execute(id: UUID, command: ListingCommand)(using CorrelationId): IO[Either[ListingError, Listing]] =
+      IO.randomUUID.flatMap { eventId =>
+        executeTx(id, command, MaxAttempts, l => publish(ListingEvent.transitioned(command, l), eventId)).transact(xa)
+      }
 
   /** Compare-and-set first; on a miss, re-read and let the state machine classify the outcome. */
-  private def executeTx(id: UUID, command: ListingCommand, attempts: Int): ConnectionIO[Either[ListingError, Listing]] =
+  private def executeTx(
+      id: UUID,
+      command: ListingCommand,
+      attempts: Int,
+      onChange: Listing => ConnectionIO[Unit]
+  ): ConnectionIO[Either[ListingError, Listing]] =
     val (from, to) = ListingStateMachine.transition(command)
     ListingSql.compareAndSet(id, from, to).flatMap {
-      case Some(updated) => updated.asRight[ListingError].pure[ConnectionIO]
+      case Some(updated) => onChange(updated).as(updated.asRight[ListingError])
       case None          =>
         ListingSql.find(id).flatMap {
           case None          => ListingError.NotFound.asLeft[Listing].pure[ConnectionIO]
@@ -52,20 +70,25 @@ object ListingService:
             ListingStateMachine.decide(current.state, command) match
               case Left(error)                    => error.asLeft[Listing].pure[ConnectionIO]
               case Right(Decision.AlreadyApplied) => current.asRight[ListingError].pure[ConnectionIO]
-              case Right(Decision.Transition(_))  => retry(attempts)(executeTx(id, command, attempts - 1))
+              case Right(Decision.Transition(_))  => retry(attempts)(executeTx(id, command, attempts - 1, onChange))
         }
     }
 
-  private def updateTx(id: UUID, patch: ListingPatch, attempts: Int): ConnectionIO[Either[ListingError, Listing]] =
+  private def updateTx(
+      id: UUID,
+      patch: ListingPatch,
+      attempts: Int,
+      onChange: Listing => ConnectionIO[Unit]
+  ): ConnectionIO[Either[ListingError, Listing]] =
     ListingSql.updateIfAvailable(id, patch).flatMap {
-      case Some(updated) => updated.asRight[ListingError].pure[ConnectionIO]
+      case Some(updated) => onChange(updated).as(updated.asRight[ListingError])
       case None          =>
         ListingSql.find(id).flatMap {
           case None          => ListingError.NotFound.asLeft[Listing].pure[ConnectionIO]
           case Some(current) =>
             ListingStateMachine.canEdit(current.state) match
               case Left(error) => error.asLeft[Listing].pure[ConnectionIO]
-              case Right(_)    => retry(attempts)(updateTx(id, patch, attempts - 1))
+              case Right(_)    => retry(attempts)(updateTx(id, patch, attempts - 1, onChange))
         }
     }
 

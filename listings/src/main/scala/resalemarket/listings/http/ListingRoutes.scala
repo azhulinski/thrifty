@@ -9,6 +9,7 @@ import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.dsl.io.*
 import org.http4s.headers.Location
+import resalemarket.common.CorrelationId
 import resalemarket.common.http.ProblemDetails
 import resalemarket.common.http.ProblemDetails.decodeOrProblem
 import resalemarket.listings.ListingService
@@ -44,7 +45,7 @@ object ListingRoutes:
             .fold(
               errors => ProblemDetails.validation(errors.toList).response,
               valid =>
-                service.create(valid).flatMap { listing =>
+                CorrelationId.within(req)(service.create(valid)).flatMap { listing =>
                   Created(ListingResponse.from(listing), Location(Uri.unsafeFromString(s"/listings/${listing.id}")))
                 }
             )
@@ -69,7 +70,7 @@ object ListingRoutes:
             .patch(body.toDomain)
             .fold(
               errors => ProblemDetails.validation(errors.toList).response,
-              p => service.update(id, p).flatMap(respond(id))
+              p => CorrelationId.within(req)(service.update(id, p)).flatMap(respond(id))
             )
         }
 
@@ -89,7 +90,9 @@ object ListingRoutes:
       id: UUID,
       toCommand: UUID => ListingCommand
   ): IO[Response[IO]] =
-    req.decodeOrProblem[ReservationRequest](body => service.execute(id, toCommand(body.orderId)).flatMap(respond(id)))
+    req.decodeOrProblem[ReservationRequest] { body =>
+      CorrelationId.within(req)(service.execute(id, toCommand(body.orderId))).flatMap(respond(id))
+    }
 
   private def respond(id: UUID)(result: Either[ListingError, Listing]): IO[Response[IO]] =
     result.fold(problem(id, _).response, listing => Ok(ListingResponse.from(listing)))

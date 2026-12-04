@@ -4,12 +4,13 @@ import cats.data.Kleisli
 import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import com.comcast.ip4s.{Host, Port}
-import org.http4s.{HttpApp, HttpRoutes}
+import org.http4s.{Header, HttpApp, HttpRoutes}
 import org.http4s.ember.server.EmberServerBuilder
 import org.http4s.implicits.*
 import org.http4s.server.Server
 import org.typelevel.log4cats.{Logger, LoggerFactory}
 import pureconfig.ConfigReader
+import resalemarket.common.CorrelationId
 
 import scala.concurrent.duration.FiniteDuration
 
@@ -17,7 +18,9 @@ final case class HttpConfig(host: String, port: Int, shutdownTimeout: FiniteDura
 
 object HttpServer:
 
-  /** Serves `routes` together with `/health` and `/ready`; unhandled errors become a 500 Problem Details response. */
+  /** Serves `routes` together with `/health` and `/ready`. Every request gets a correlation id (echoed in the response)
+    * and unhandled errors become a 500 Problem Details response.
+    */
   def withStandardRoutes(
       serviceName: String,
       config: HttpConfig,
@@ -25,7 +28,7 @@ object HttpServer:
       routes: HttpRoutes[IO] = HttpRoutes.empty[IO]
   )(using lf: LoggerFactory[IO]): Resource[IO, Server] =
     val logger = lf.getLoggerFromName(serviceName)
-    val app    = withProblemOnError((HealthRoutes(readiness) <+> routes).orNotFound, logger)
+    val app    = withCorrelationId(withProblemOnError((HealthRoutes(readiness) <+> routes).orNotFound, logger))
     Resource
       .make(logger.info(s"Starting $serviceName"))(_ => logger.info(s"$serviceName stopped"))
       .flatMap(_ => ember(config, app))
@@ -48,6 +51,14 @@ object HttpServer:
     Kleisli { req =>
       app.run(req).handleErrorWith { e =>
         logger.error(e)(s"Unhandled error for ${req.method} ${req.uri}") >> ProblemDetails.internal.response
+      }
+    }
+
+  private def withCorrelationId(app: HttpApp[IO]): HttpApp[IO] =
+    Kleisli { req =>
+      CorrelationId.fromRequest(req).flatMap { id =>
+        val header = Header.Raw(CorrelationId.Header, id.value)
+        app.run(req.putHeaders(header)).map(_.putHeaders(header))
       }
     }
 

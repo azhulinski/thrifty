@@ -49,10 +49,10 @@ object Database:
         .migrate()
     }.void
 
-  /** Retries Flyway until it succeeds; the returned check is DOWN until then. */
+  /** Retries Flyway until it succeeds; the readiness check is DOWN and `applied` blocks until then. */
   def migrateInBackground(xa: HikariTransactor[IO], schema: String)(using
       lf: LoggerFactory[IO]
-  ): Resource[IO, ReadinessCheck] =
+  ): Resource[IO, Migrations] =
     val logger = lf.getLoggerFromName("migrations")
     for
       done <- Deferred[IO, Unit].toResource
@@ -60,7 +60,12 @@ object Database:
         logger.warn(s"Migration attempt $attempt failed: ${e.getMessage}")
       } >> logger.info(s"Migrations applied to schema '$schema'") >> done.complete(()).void
       _ <- run.background
-    yield ReadinessCheck(
-      "migrations",
-      done.tryGet.flatMap(r => IO.raiseWhen(r.isEmpty)(IllegalStateException("migrations not applied yet")))
+    yield Migrations(
+      ReadinessCheck(
+        "migrations",
+        done.tryGet.flatMap(r => IO.raiseWhen(r.isEmpty)(IllegalStateException("migrations not applied yet")))
+      ),
+      done.get
     )
+
+final case class Migrations(readiness: ReadinessCheck, applied: IO[Unit])

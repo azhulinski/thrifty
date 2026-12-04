@@ -17,6 +17,7 @@ object Dependencies {
     val munit           = "1.3.6"
     val munitCE         = "2.2.1"
     val testcontainersS = "0.44.1"
+    val testcontainers  = "2.0.5"
   }
 
   val catsEffect = "org.typelevel" %% "cats-effect" % V.catsEffect
@@ -53,11 +54,14 @@ object Dependencies {
     "ch.qos.logback" % "logback-classic" % V.logback
   )
 
+  val kafka = "com.github.fd4s" %% "fs2-kafka" % V.fs2Kafka
+
   val dynamodb = "software.amazon.awssdk" % "dynamodb" % V.awsSdk
 
   val testDeps = Seq(
-    "org.scalameta" %% "munit"                           % V.munit           % Test,
-    "org.typelevel" %% "munit-cats-effect"               % V.munitCE         % Test,
-    "com.dimafeng"  %% "testcontainers-scala-postgresql" % V.testcontainersS % Test
+    "org.scalameta"     %% "munit"                           % V.munit           % Test,
+    "org.typelevel"     %% "munit-cats-effect"               % V.munitCE         % Test,
+    "com.dimafeng"      %% "testcontainers-scala-postgresql" % V.testcontainersS % Test,
+    "org.testcontainers" % "testcontainers-kafka"            % V.testcontainers  % Test
   )
 }

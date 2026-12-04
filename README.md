@@ -12,6 +12,7 @@ Design decisions are recorded as ADRs in [`docs/adr`](docs/adr).
 | --- | --- |
 | 0. Skeleton | multi-module build, Docker Compose infrastructure, `/health` and `/ready` on every service, CI |
 | 1. Listings | listings CRUD, keyset pagination, reserve / release / mark-sold that can sell a listing at most once and are idempotent per order ([ADR 0002](docs/adr/0002-preventing-double-selling.md)) |
+| 2. Outbox and Kafka | every listing change writes an event to an outbox table in the same transaction; a background relay publishes it to `listing-events` in a Kafka transaction, keeping per-listing order even with several relays ([ADR 0003](docs/adr/0003-transactional-outbox-with-polling-relay.md)) |
 
 Orders, payments-mock and feed are still skeletons.
 
@@ -29,13 +30,32 @@ Orders, payments-mock and feed are still skeletons.
 
 The three internal commands are idempotent per `orderId`: repeating a call returns `200` and changes nothing. Errors are [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457) (`application/problem+json`) with a stable `type`, for example `/problems/listing-not-available` with `currentStatus`.
 
+Send `X-Correlation-Id` to tag a request; otherwise one is generated. It is returned in the response and copied into the events the request produces.
+
+## Listing events
+
+Topic `listing-events`, key = listing id (so one listing's events stay in order on one partition), value = the envelope:
+
+```json
+{"eventId": "…", "eventType": "ListingReserved", "schemaVersion": 1, "aggregateId": "<listingId>",
+ "occurredAt": "…", "correlationId": "…", "payload": {"listingId": "…", "sellerId": "…", "orderId": "…", "price": 25.00, "currency": "EUR", "occurredAt": "…"}}
+```
+
+Event types: `ListingCreated`, `ListingUpdated`, `ListingReserved`, `ListingReleased`, `ListingSold`. Delivery is at least once, so consumers must deduplicate by `eventId`. They must also read with `isolation.level=read_committed`, because the relay publishes in Kafka transactions and aborted attempts must stay invisible.
+
+Watch them in Kafka UI (http://localhost:8080) or with:
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \n  --topic listing-events --from-beginning --isolation-level read_committed --property print.key=true
+```
+
 Ready-made requests for IntelliJ's HTTP client are in [`http/listings.http`](http/listings.http).
 
 ## Architecture
 
 | Module | Responsibility | Storage | Port |
 | --- | --- | --- | --- |
-| `common` | shared infrastructure code: config, HTTP server, health/readiness, DB transactor | — | — |
+| `common` | shared infrastructure code: config, HTTP server, health/readiness, DB transactor, event envelope, outbox relay | — | — |
 | `listings` | listings CRUD, reserve / release / mark-sold, listing events | PostgreSQL, schema `listings` | 8081 |
 | `orders` | asynchronous checkout, saga orchestration, order events | PostgreSQL, schema `orders` | 8082 |
 | `payments-mock` | fake payment provider | in-memory | 8083 |
@@ -96,6 +116,9 @@ Each service reads `src/main/resources/application.conf`. Every setting can be o
 | --- | --- | --- |
 | `HTTP_HOST`, `HTTP_PORT`, `HTTP_SHUTDOWN_TIMEOUT` | all | HTTP server bind address and graceful-shutdown drain time |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE`, `DB_CONNECTION_TIMEOUT` | listings, orders | PostgreSQL connection (the schema is fixed per service) |
+| `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_DELIVERY_TIMEOUT` | listings | Kafka connection; a publish attempt fails after the delivery timeout and is retried |
+| `OUTBOX_RELAY_ID` | listings | Kafka transactional id of the relay; must be unique per running instance (e.g. the pod name) |
+| `OUTBOX_BATCH_SIZE`, `OUTBOX_POLL_INTERVAL`, `OUTBOX_RETENTION`, `OUTBOX_CLEANUP_INTERVAL` | listings | relay batch size and idle poll interval; how long published rows are kept and how often they are deleted |
 | `DYNAMODB_ENDPOINT` | feed | emulator URL; set it to an empty string to use real AWS |
 | `AWS_REGION` | feed | AWS region |
 | `LOG_LEVEL` | all | root log level (default `INFO`) |

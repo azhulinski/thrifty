@@ -17,6 +17,7 @@
   <logger name="com.github.dockerjava" level="WARN"/>
   <logger name="software.amazon.awssdk" level="WARN"/>
   <logger name="io.netty" level="WARN"/>
+  <logger name="org.apache.kafka" level="WARN"/>
 
   <root level="${LOG_LEVEL:-INFO}">
     <appender-ref ref="STDOUT"/>
