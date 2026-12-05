@@ -13,7 +13,7 @@ import org.typelevel.log4cats.LoggerFactory
 import org.typelevel.log4cats.noop.NoOpLogger
 import org.typelevel.log4cats.slf4j.Slf4jFactory
 import resalemarket.common.CorrelationId
-import resalemarket.common.consumer.{ConsumerConfig, IdempotentConsumer}
+import resalemarket.common.consumer.{ConsumerConfig, IdempotentConsumer, ProcessedEventsConfig}
 import resalemarket.common.events.EventEnvelope
 import resalemarket.common.outbox.KafkaConfig
 import resalemarket.common.testkit.{TestKafka, TestPostgres}
@@ -48,13 +48,10 @@ class OrderEventsIntegrationSuite extends CatsEffectSuite:
     "listings-order-view",
     Topic,
     Dlq,
-    "processed_events",
     maxAttempts = 3,
     retryInitial = 50.millis,
     retryMax = 200.millis,
-    commitInterval = 200.millis,
-    retention = 1.day,
-    cleanupInterval = 1.hour
+    commitInterval = 200.millis
   )
 
   private def event(order: UUID, listing: UUID, tpe: String, status: String) =
@@ -97,7 +94,14 @@ class OrderEventsIntegrationSuite extends CatsEffectSuite:
         .resource(ProducerSettings[IO, String, String].withBootstrapServers(bootstrap))
         .use(p => p.produce(ProducerRecords(records.map((k, v) => ProducerRecord(Topic, k, v)))).flatten)
       report <- IdempotentConsumer
-        .runInBackground(db(), KafkaConfig(bootstrap, 10.seconds), consumerConfig, OrderViewProjection.handle, IO.unit)
+        .runInBackground(
+          db(),
+          KafkaConfig(bootstrap, 10.seconds),
+          consumerConfig,
+          ProcessedEventsConfig("processed_events", 1.day, 1.hour),
+          OrderViewProjection.handle,
+          IO.unit
+        )
         .use { _ =>
           eventually("the view to show the cancellation") {
             OrderViewSql.find(order).transact(db()).map(_.exists(_.status == OrderStatus.CANCELLED))

@@ -44,6 +44,7 @@ class IdempotentConsumerIntegrationSuite extends CatsEffectSuite:
   private def bootstrap = kafka().getBootstrapServers
 
   private val MaxAttempts = 3
+  private val Processed   = ProcessedEventsConfig("processed_events", 1.day, 1.hour)
 
   /** Records every handler run per event id; `Boom` always fails, `Flaky` fails twice, then succeeds. */
   private val runs = ConcurrentHashMap[UUID, Int]()
@@ -70,17 +71,14 @@ class IdempotentConsumerIntegrationSuite extends CatsEffectSuite:
         s"group-$id",
         topic,
         dlq,
-        "processed_events",
         MaxAttempts,
         retryInitial = 50.millis,
         retryMax = 200.millis,
-        commitInterval = 200.millis,
-        retention = 1.day,
-        cleanupInterval = 1.hour
+        commitInterval = 200.millis
       )
       TestKafka.createTopic(bootstrap, topic) >> TestKafka.createTopic(bootstrap, dlq) >>
         IdempotentConsumer
-          .runInBackground(db(), KafkaConfig(bootstrap, 10.seconds), config, handler, IO.unit)
+          .runInBackground(db(), KafkaConfig(bootstrap, 10.seconds), config, Processed, handler, IO.unit)
           .use(_ => body(topic, dlq))
     }
 
@@ -204,16 +202,20 @@ class IdempotentConsumerIntegrationSuite extends CatsEffectSuite:
         group,
         topic,
         s"$topic.dlq",
-        "processed_events",
         MaxAttempts,
         50.millis,
         200.millis,
-        10.minutes,
-        1.day,
-        1.hour
+        10.minutes
       )
       val consumer =
-        IdempotentConsumer.runInBackground(db(), KafkaConfig(bootstrap, 10.seconds), config, handler, IO.unit)
+        IdempotentConsumer.runInBackground(
+          db(),
+          KafkaConfig(bootstrap, 10.seconds),
+          config,
+          Processed,
+          handler,
+          IO.unit
+        )
       for
         _      <- TestKafka.createTopic(bootstrap, topic)
         agg    <- IO.randomUUID

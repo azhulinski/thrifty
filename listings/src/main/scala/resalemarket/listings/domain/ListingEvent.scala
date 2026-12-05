@@ -52,6 +52,7 @@ object ListingEvent:
       listingId: UUID,
       sellerId: UUID,
       orderId: UUID,
+      title: String,
       price: BigDecimal,
       currency: String,
       occurredAt: Instant
@@ -66,7 +67,8 @@ object ListingEvent:
   def transitioned(command: ListingCommand, l: Listing): ListingEvent = command match
     case ListingCommand.Reserve(order)  => ListingReserved(l.id, l.sellerId, order, l.price, l.currency, l.updatedAt)
     case ListingCommand.Release(order)  => ListingReleased(l.id, l.sellerId, order, l.updatedAt)
-    case ListingCommand.MarkSold(order) => ListingSold(l.id, l.sellerId, order, l.price, l.currency, l.updatedAt)
+    case ListingCommand.MarkSold(order) =>
+      ListingSold(l.id, l.sellerId, order, l.title, l.price, l.currency, l.updatedAt)
 
   def envelope(event: ListingEvent, eventId: UUID, correlationId: CorrelationId): EventEnvelope =
     val payload: Json = event match

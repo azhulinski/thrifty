@@ -107,6 +107,16 @@
     </div>
     <p class="error" id="provider-error"></p>
   </section>
+
+  <section class="wide">
+    <h2>My feed</h2>
+    <p class="hint">New listings and sales from sellers you follow (Follow in the listings table). Built by the Feed service from <code>listing-events</code>, so it lags a moment behind.</p>
+    <table>
+      <thead><tr><th>When</th><th>What</th><th>Item</th><th class="num">Price</th></tr></thead>
+      <tbody id="feed"></tbody>
+    </table>
+    <p class="error" id="feed-error"></p>
+  </section>
 </main>
 
 <script>
@@ -115,6 +125,7 @@
 const params = new URLSearchParams(location.search);
 const LISTINGS = params.get("listings") || `${location.protocol}//${location.hostname}:8081`;
 const PAYMENTS = params.get("payments") || `${location.protocol}//${location.hostname}:8083`;
+const FEED = params.get("feed") || `${location.protocol}//${location.hostname}:8084`;
 const FINAL = new Set(["CONFIRMED", "CANCELLED", "REJECTED"]);
 const ORDER_STATES = ["PENDING", "PAYMENT_UNKNOWN", "CONFIRMED", "REJECTED", "CANCELLED"];
 
@@ -123,6 +134,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const persistentId = key => localStorage[key] || (localStorage[key] = crypto.randomUUID());
 const me = { seller: persistentId("demo-seller"), buyer: persistentId("demo-buyer") };
 const titles = new Map();
+const following = new Set(JSON.parse(localStorage["demo-following"] || "[]"));
 
 async function call(method, url, body, headers = {}) {
   const res = await fetch(url, {
@@ -177,7 +189,14 @@ async function refreshListings() {
       buy.textContent = "Buy";
       buy.disabled = l.status !== "AVAILABLE";
       buy.onclick = () => buyOne(l.id);
-      row.insertCell().append(buy);
+      const follow = document.createElement("button");
+      follow.className = "small";
+      follow.textContent = following.has(l.sellerId) ? "Unfollow" : "Follow";
+      follow.title = "seller " + l.sellerId.slice(0, 8);
+      follow.onclick = () => toggleFollow(l.sellerId);
+      const actions = row.insertCell();
+      actions.style.whiteSpace = "nowrap";
+      actions.append(buy, " ", follow);
     }
     $("sell-error").textContent = "";
   } catch (e) {
@@ -264,6 +283,34 @@ async function flashSale(n) {
 
 $("flash-run").onclick = () => flashSale(Math.max(2, Math.min(200, Number($("flash-n").value) || 30)));
 
+// Feed
+async function toggleFollow(seller) {
+  const method = following.has(seller) ? "DELETE" : "POST";
+  try {
+    await call(method, `${FEED}/users/${me.buyer}/follows/${seller}`);
+    method === "POST" ? following.add(seller) : following.delete(seller);
+    localStorage["demo-following"] = JSON.stringify([...following]);
+    refreshListings();
+  } catch (e) { $("feed-error").textContent = e.message; }
+}
+
+async function refreshFeed() {
+  try {
+    const page = await call("GET", `${FEED}/users/${me.buyer}/feed?limit=10`);
+    $("feed").replaceChildren(...page.items.map(i => {
+      const row = document.createElement("tr");
+      cell(row, new Date(i.occurredAt).toLocaleTimeString(), "hint");
+      cell(row, i.kind === "SOLD" ? "sold" : "new listing", `status ${i.kind === "SOLD" ? "SOLD" : "AVAILABLE"}`);
+      cell(row, i.title || i.listingId.slice(0, 8));
+      cell(row, money(i.price, i.currency), "num");
+      return row;
+    }));
+    $("feed-error").textContent = "";
+  } catch (e) {
+    $("feed-error").textContent = `Feed unreachable at ${FEED}: ${e.message}`;
+  }
+}
+
 // Payment provider
 const MODES = {
   reliable: { latencyMs: 100, failureRate: 0, timeoutRate: 0, unavailable: false },
@@ -296,6 +343,8 @@ drawFlash([]);
 refreshListings();
 loadBehaviour();
 setInterval(refreshListings, 2000);
+refreshFeed();
+setInterval(refreshFeed, 2000);
 // #flash=N starts a flash sale on load (handy for a shared demo link)
 const auto = /^#flash=(\d+)$/.exec(location.hash);
 if (auto) flashSale(Math.max(2, Math.min(200, Number(auto[1]))));

@@ -5,7 +5,7 @@ import org.typelevel.log4cats.LoggerFactory
 import org.typelevel.log4cats.slf4j.Slf4jFactory
 import pureconfig.ConfigReader
 import resalemarket.common.config.ConfigLoader
-import resalemarket.common.consumer.{ConsumerConfig, IdempotentConsumer}
+import resalemarket.common.consumer.{ConsumerConfig, IdempotentConsumer, ProcessedEventsConfig}
 import resalemarket.common.db.{Database, DbConfig}
 import resalemarket.common.http.{HttpConfig, HttpServer}
 import resalemarket.common.outbox.{KafkaConfig, OutboxConfig, OutboxRelay}
@@ -19,6 +19,7 @@ final case class ListingsConfig(
     kafka: KafkaConfig,
     outbox: OutboxConfig,
     orderEvents: ConsumerConfig,
+    processedEvents: ProcessedEventsConfig,
     reconciliation: ReconciliationConfig
 ) derives ConfigReader
 
@@ -37,6 +38,7 @@ object Main extends IOApp.Simple:
         xa,
         config.kafka,
         config.orderEvents,
+        config.processedEvents,
         OrderViewProjection.handle,
         migrations.applied
       )

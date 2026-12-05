@@ -16,20 +16,21 @@ Design decisions are recorded as ADRs in [`docs/adr`](docs/adr).
 | 3. Checkout saga | asynchronous `POST /checkout` (`202`), an orchestrated saga in Orders (reserve, charge, sell or compensate) that never compensates an unknown payment outcome and resumes after crashes; payments-mock with configurable failures ([ADR 0004](docs/adr/0004-checkout-saga.md)) |
 | 3a. Demo UI | one static page served by Orders: listings, buying, a flash sale with live counters, and a switch to make the payment provider misbehave ([ADR 0005](docs/adr/0005-minimal-demo-ui.md)) |
 | 4. Consumers and failure handling | an idempotent Kafka consumer in `common` (dedup by `eventId`, retries, DLQ with metadata); Listings builds a local order view from `order-events` and a reconciliation job releases reservations whose order failed, only on positive evidence ([ADR 0006](docs/adr/0006-delivery-semantics.md)) |
+| 5. Feed | follows and per-user feeds in DynamoDB, built by fan-out on write from `listing-events`; idempotent through deterministic item keys, paginated, TTL-bounded ([ADR 0007](docs/adr/0007-feed-on-dynamodb.md)) |
 
-Feed is still a skeleton.
 
 ## Demo UI
 
-With the infrastructure and the Listings, Orders and payments-mock services running (see [Run locally](#run-locally)), open http://localhost:8082/demo.
+With the infrastructure and all four services running (see [Run locally](#run-locally)), open http://localhost:8082/demo.
 
 ![Flash sale: 40 buyers, 1 confirmed, 39 rejected](docs/img/demo-flash-sale.png)
 
 - **Flash sale**: lists a new item and fires N concurrent checkouts at it from different buyers; live counters show exactly one `CONFIRMED`. `http://localhost:8082/demo#flash=30` starts one on load.
 - **Listings** and **My orders**: sell an item, buy it, and watch the order go from `202 Accepted` to its final status.
 - **Payment provider**: switch payments-mock to declining (the order is `CANCELLED` and the listing released), slow or down (the order waits in `PAYMENT_UNKNOWN`, the listing stays reserved).
+- **My feed**: press Follow on a listing; that seller's next listings and sales appear in your feed (built by the Feed service from `listing-events`).
 
-It is one static HTML file with plain JavaScript, served by Orders and calling the same public APIs as any client ([ADR 0005](docs/adr/0005-minimal-demo-ui.md)). If the services are not on `localhost`, pass `?listings=<url>&payments=<url>` and set `CORS_ALLOWED_ORIGINS` on Listings and payments-mock.
+It is one static HTML file with plain JavaScript, served by Orders and calling the same public APIs as any client ([ADR 0005](docs/adr/0005-minimal-demo-ui.md)). If the services are not on `localhost`, pass `?listings=<url>&payments=<url>&feed=<url>` and set `CORS_ALLOWED_ORIGINS` on Listings, payments-mock and Feed.
 
 ## Listings API
 
@@ -105,7 +106,22 @@ Statuses: `PENDING` → `CONFIRMED` (paid, listing sold), `CANCELLED` (payment f
 
 A "timeout" records the charge (or drops it when `timeoutCharges` is false) and holds the response for `hangForMs`, longer than Orders waits. `unavailable` answers `503` to every payments call.
 
-Requests for all three services are in [`http/`](http).
+## Feed API
+
+| Method and path | Purpose | Responses |
+| --- | --- | --- |
+| `POST /users/{id}/follows/{sellerId}` | follow a seller (idempotent) | `204`, `400` (following yourself) |
+| `DELETE /users/{id}/follows/{sellerId}` | unfollow (idempotent) | `204` |
+| `GET /users/{id}/feed?limit=&cursor=` | newest first: `NEW_LISTING` and `SOLD` items from followed sellers; pass `nextCursor` as `cursor` for the next page; `limit` 1–100, default 20 | `200`, `400` |
+
+Feed consumes `listing-events` and, on `ListingCreated` or `ListingSold`, writes one item per follower of the seller into DynamoDB (fan-out on write, [ADR 0007](docs/adr/0007-feed-on-dynamodb.md)):
+
+- **Duplicates:** an item's key comes from the event (time and `eventId`), so a redelivered event overwrites its items instead of duplicating them.
+- **Timing:** a new follower sees only what sellers publish after following, and an unfollow stops new items.
+- **Expiry:** items expire after 30 days (DynamoDB TTL).
+- **Tables:** `user-feed` (`userId`, `sk`) and `follows` (`sellerId`, `followerId`). Locally they are created on startup.
+
+Requests for all four services are in [`http/`](http).
 
 ## Architecture
 
@@ -149,7 +165,7 @@ sbt payments-mock/run
 sbt feed/run
 ```
 
-On Windows, several sbt processes in one directory clash over sbt's server lock. Instead, start them from one sbt shell: run `sbt`, then `listings/bgRun`, `orders/bgRun`, `payments-mock/bgRun`.
+On Windows, several sbt processes in one directory clash over sbt's server lock. Instead, start them from one sbt shell: run `sbt`, then `listings/bgRun`, `orders/bgRun`, `payments-mock/bgRun`, `feed/bgRun`.
 
 Check it:
 
@@ -173,17 +189,20 @@ Each service reads `src/main/resources/application.conf`. Every setting can be o
 | Variable | Applies to | Meaning |
 | --- | --- | --- |
 | `HTTP_HOST`, `HTTP_PORT`, `HTTP_SHUTDOWN_TIMEOUT` | all | HTTP server bind address and graceful-shutdown drain time |
-| `CORS_ALLOWED_ORIGINS` | all | comma-separated browser origins allowed to call the service; Listings and payments-mock allow the demo page (`http://localhost:8082`, `http://127.0.0.1:8082`) by default, empty turns CORS off |
+| `CORS_ALLOWED_ORIGINS` | all | comma-separated browser origins allowed to call the service; Listings, payments-mock and Feed allow the demo page (`http://localhost:8082`, `http://127.0.0.1:8082`) by default, empty turns CORS off |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE`, `DB_CONNECTION_TIMEOUT` | listings, orders | PostgreSQL connection (the schema is fixed per service) |
 | `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_DELIVERY_TIMEOUT` | listings, orders | Kafka connection; a publish attempt fails after the delivery timeout and is retried |
 | `OUTBOX_RELAY_ID` | listings, orders | Kafka transactional id of the relay; must be unique per running instance (e.g. the pod name) |
 | `OUTBOX_BATCH_SIZE`, `OUTBOX_POLL_INTERVAL`, `OUTBOX_RETENTION`, `OUTBOX_CLEANUP_INTERVAL` | listings, orders | relay batch size and idle poll interval; how long published rows are kept and how often they are deleted |
 | `DYNAMODB_ENDPOINT` | feed | emulator URL; set it to an empty string to use real AWS |
+| `DYNAMODB_CREATE_TABLES`, `FEED_TABLE`, `FOLLOWS_TABLE` | feed | create missing tables on startup (on locally; off in AWS, where tables come from infrastructure code) and the table names |
+| `FEED_ITEM_TTL` | feed | how long feed items live (DynamoDB TTL), default `30d` |
 | `AWS_REGION` | feed | AWS region |
 | `LISTINGS_URL`, `PAYMENTS_URL` | orders | where the saga calls Listings and payments-mock |
 | `SAGA_LEASE` | orders | how long a worker owns an order; a crashed worker's orders resume after it (must outlast one step with retries) |
 | `PAYMENTS_LATENCY`, `PAYMENTS_FAILURE_RATE`, `PAYMENTS_TIMEOUT_RATE`, `PAYMENTS_TIMEOUT_CHARGES` | payments-mock | initial misbehaviour (also changeable via `PUT /admin/behaviour`) |
-| `CONSUMER_MAX_ATTEMPTS`, `CONSUMER_RETENTION` | listings | attempts before a failing record goes to the DLQ; how long processed event ids are kept for deduplication |
+| `CONSUMER_MAX_ATTEMPTS` | listings, feed | attempts before a failing record goes to the DLQ |
+| `CONSUMER_RETENTION` | listings | how long processed event ids are kept for deduplication |
 | `RECONCILIATION_INTERVAL`, `RECONCILIATION_STUCK_AFTER` | listings | how often stuck reservations are checked, and from what age a reservation counts as stuck |
 | `LOG_LEVEL` | all | root log level (default `INFO`) |
 
