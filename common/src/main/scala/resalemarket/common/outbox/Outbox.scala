@@ -4,6 +4,7 @@ import cats.data.NonEmptyList
 import cats.syntax.functor.*
 import doobie.*
 import doobie.implicits.*
+import resalemarket.common.db.Sql.ident
 import doobie.postgres.implicits.*
 import io.circe.parser.parse
 import resalemarket.common.events.EventEnvelope
@@ -52,9 +53,3 @@ object Outbox:
     val mine         = batch.iterator.map(_.seq).toSet
     val firstForeign = unpublished.filterNot((_, seq) => mine(seq)).groupMapReduce(_._1)(_._2)(math.min)
     batch.filter(r => firstForeign.get(r.envelope.aggregateId).forall(r.seq < _)).sortBy(_.seq)
-
-  private val Identifier = "[a-z_][a-z0-9_]*".r
-
-  private def ident(name: String): Fragment =
-    require(Identifier.matches(name), s"invalid table name: $name")
-    Fragment.const(name)

@@ -91,7 +91,7 @@ object ListingRoutes:
       toCommand: UUID => ListingCommand
   ): IO[Response[IO]] =
     req.decodeOrProblem[ReservationRequest] { body =>
-      CorrelationId.within(req)(service.execute(id, toCommand(body.orderId))).flatMap(respond(id))
+      CorrelationId.within(req)(service.execute(id, toCommand(body.orderId)).map(_.map(_.listing))).flatMap(respond(id))
     }
 
   private def respond(id: UUID)(result: Either[ListingError, Listing]): IO[Response[IO]] =

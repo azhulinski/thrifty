@@ -16,7 +16,10 @@ trait ListingService:
   def get(id: UUID): IO[Either[ListingError, Listing]]
   def list(query: ListingQuery): IO[Page[Listing]]
   def update(id: UUID, patch: ListingPatch)(using CorrelationId): IO[Either[ListingError, Listing]]
-  def execute(id: UUID, command: ListingCommand)(using CorrelationId): IO[Either[ListingError, Listing]]
+  def execute(id: UUID, command: ListingCommand)(using CorrelationId): IO[Either[ListingError, Executed]]
+
+/** `changed` is false when the command had already been applied (an idempotent repeat). */
+final case class Executed(listing: Listing, changed: Boolean)
 
 object ListingService:
 
@@ -48,7 +51,7 @@ object ListingService:
         updateTx(id, patch, MaxAttempts, l => publish(ListingEvent.updated(l), eventId)).transact(xa)
       }
 
-    def execute(id: UUID, command: ListingCommand)(using CorrelationId): IO[Either[ListingError, Listing]] =
+    def execute(id: UUID, command: ListingCommand)(using CorrelationId): IO[Either[ListingError, Executed]] =
       IO.randomUUID.flatMap { eventId =>
         executeTx(id, command, MaxAttempts, l => publish(ListingEvent.transitioned(command, l), eventId)).transact(xa)
       }
@@ -59,18 +62,19 @@ object ListingService:
       command: ListingCommand,
       attempts: Int,
       onChange: Listing => ConnectionIO[Unit]
-  ): ConnectionIO[Either[ListingError, Listing]] =
+  ): ConnectionIO[Either[ListingError, Executed]] =
     val (from, to) = ListingStateMachine.transition(command)
     ListingSql.compareAndSet(id, from, to).flatMap {
-      case Some(updated) => onChange(updated).as(updated.asRight[ListingError])
+      case Some(updated) => onChange(updated).as(Executed(updated, changed = true).asRight[ListingError])
       case None          =>
         ListingSql.find(id).flatMap {
-          case None          => ListingError.NotFound.asLeft[Listing].pure[ConnectionIO]
+          case None          => ListingError.NotFound.asLeft[Executed].pure[ConnectionIO]
           case Some(current) =>
             ListingStateMachine.decide(current.state, command) match
-              case Left(error)                    => error.asLeft[Listing].pure[ConnectionIO]
-              case Right(Decision.AlreadyApplied) => current.asRight[ListingError].pure[ConnectionIO]
-              case Right(Decision.Transition(_))  => retry(attempts)(executeTx(id, command, attempts - 1, onChange))
+              case Left(error)                    => error.asLeft[Executed].pure[ConnectionIO]
+              case Right(Decision.AlreadyApplied) =>
+                Executed(current, changed = false).asRight[ListingError].pure[ConnectionIO]
+              case Right(Decision.Transition(_)) => retry(attempts)(executeTx(id, command, attempts - 1, onChange))
         }
     }
 

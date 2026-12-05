@@ -15,6 +15,7 @@ Design decisions are recorded as ADRs in [`docs/adr`](docs/adr).
 | 2. Outbox and Kafka | every listing change writes an event to an outbox table in the same transaction; a background relay publishes it to `listing-events` in a Kafka transaction, keeping per-listing order even with several relays ([ADR 0003](docs/adr/0003-transactional-outbox-with-polling-relay.md)) |
 | 3. Checkout saga | asynchronous `POST /checkout` (`202`), an orchestrated saga in Orders (reserve, charge, sell or compensate) that never compensates an unknown payment outcome and resumes after crashes; payments-mock with configurable failures ([ADR 0004](docs/adr/0004-checkout-saga.md)) |
 | 3a. Demo UI | one static page served by Orders: listings, buying, a flash sale with live counters, and a switch to make the payment provider misbehave ([ADR 0005](docs/adr/0005-minimal-demo-ui.md)) |
+| 4. Consumers and failure handling | an idempotent Kafka consumer in `common` (dedup by `eventId`, retries, DLQ with metadata); Listings builds a local order view from `order-events` and a reconciliation job releases reservations whose order failed, only on positive evidence ([ADR 0006](docs/adr/0006-delivery-semantics.md)) |
 
 Feed is still a skeleton.
 
@@ -60,10 +61,29 @@ Event types: `ListingCreated`, `ListingUpdated`, `ListingReserved`, `ListingRele
 Watch them in Kafka UI (http://localhost:8080) or with:
 
 ```bash
-docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \n  --topic listing-events --from-beginning --isolation-level read_committed --property print.key=true
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+  --topic listing-events --from-beginning --isolation-level read_committed --property print.key=true
 ```
 
 Ready-made requests for IntelliJ's HTTP client are in [`http/listings.http`](http/listings.http).
+
+## Order events in Listings, DLQ and reconciliation
+
+Listings consumes `order-events` and keeps a local view of orders (`order_view`: order, listing, status). It never calls Orders. The consumer is the reusable idempotent consumer from `common` ([ADR 0006](docs/adr/0006-delivery-semantics.md)):
+
+- Each event is applied at most once: its `eventId` goes into `processed_events` in the same transaction as the change, and the Kafka offset is committed afterwards.
+- A record that cannot be decoded goes straight to `order-events.dlq`. One that keeps failing goes there after `CONSUMER_MAX_ATTEMPTS` attempts. The DLQ copy keeps the original record and adds headers with the original topic, partition, offset, error and attempt count. The partition then moves on.
+- While the database is unreachable, the consumer waits and retries instead of dead-lettering.
+
+A reconciliation job in Listings releases reservations left behind when a saga's compensation never arrived. Every `RECONCILIATION_INTERVAL` it checks listings `RESERVED` for longer than `RECONCILIATION_STUCK_AFTER`:
+
+| Reserving order in the local view | Result |
+| --- | --- |
+| `CANCELLED` or `REJECTED` | released (a normal `ListingReleased` event follows) |
+| `PENDING` or `PAYMENT_UNKNOWN` | kept, logged as in progress |
+| `CONFIRMED`, or not in the view at all | kept, logged as an anomaly |
+
+It never releases on missing data. A reservation whose order is unknown stays until someone looks at the anomaly.
 
 ## Orders API
 
@@ -91,8 +111,8 @@ Requests for all three services are in [`http/`](http).
 
 | Module | Responsibility | Storage | Port |
 | --- | --- | --- | --- |
-| `common` | shared infrastructure code: config, HTTP server, health/readiness, DB transactor, event envelope, outbox relay | — | — |
-| `listings` | listings CRUD, reserve / release / mark-sold, listing events | PostgreSQL, schema `listings` | 8081 |
+| `common` | shared infrastructure code: config, HTTP server, health/readiness, DB transactor, event envelope, outbox relay, idempotent consumer | — | — |
+| `listings` | listings CRUD, reserve / release / mark-sold, listing events, local order view, reconciliation | PostgreSQL, schema `listings` | 8081 |
 | `orders` | asynchronous checkout, saga orchestration, order events | PostgreSQL, schema `orders` | 8082 |
 | `payments-mock` | fake payment provider | in-memory | 8083 |
 | `feed` | per-user feeds built from events | DynamoDB | 8084 |
@@ -163,6 +183,8 @@ Each service reads `src/main/resources/application.conf`. Every setting can be o
 | `LISTINGS_URL`, `PAYMENTS_URL` | orders | where the saga calls Listings and payments-mock |
 | `SAGA_LEASE` | orders | how long a worker owns an order; a crashed worker's orders resume after it (must outlast one step with retries) |
 | `PAYMENTS_LATENCY`, `PAYMENTS_FAILURE_RATE`, `PAYMENTS_TIMEOUT_RATE`, `PAYMENTS_TIMEOUT_CHARGES` | payments-mock | initial misbehaviour (also changeable via `PUT /admin/behaviour`) |
+| `CONSUMER_MAX_ATTEMPTS`, `CONSUMER_RETENTION` | listings | attempts before a failing record goes to the DLQ; how long processed event ids are kept for deduplication |
+| `RECONCILIATION_INTERVAL`, `RECONCILIATION_STUCK_AFTER` | listings | how often stuck reservations are checked, and from what age a reservation counts as stuck |
 | `LOG_LEVEL` | all | root log level (default `INFO`) |
 
 ## Tests
