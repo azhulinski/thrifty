@@ -1,14 +1,28 @@
 package resalemarket.orders
 
+import cats.effect.std.Random
 import cats.effect.{IO, IOApp}
+import org.http4s.ember.client.EmberClientBuilder
 import org.typelevel.log4cats.LoggerFactory
 import org.typelevel.log4cats.slf4j.Slf4jFactory
 import pureconfig.ConfigReader
 import resalemarket.common.config.ConfigLoader
 import resalemarket.common.db.{Database, DbConfig}
 import resalemarket.common.http.{HttpConfig, HttpServer}
+import resalemarket.common.outbox.{KafkaConfig, OutboxConfig, OutboxRelay}
+import resalemarket.orders.clients.{ClientConfig, ListingsClient, PaymentsClient}
+import resalemarket.orders.http.OrderRoutes
+import resalemarket.orders.saga.{SagaConfig, SagaWorker}
 
-final case class OrdersConfig(http: HttpConfig, db: DbConfig) derives ConfigReader
+final case class OrdersConfig(
+    http: HttpConfig,
+    db: DbConfig,
+    kafka: KafkaConfig,
+    outbox: OutboxConfig,
+    listings: ClientConfig,
+    payments: ClientConfig,
+    saga: SagaConfig
+) derives ConfigReader
 
 object Main extends IOApp.Simple:
 
@@ -16,8 +30,26 @@ object Main extends IOApp.Simple:
 
   def run: IO[Unit] =
     val app = for
-      config <- ConfigLoader.load[OrdersConfig].toResource
-      xa     <- Database.transactor(config.db)
-      _      <- HttpServer.withStandardRoutes("orders", config.http, List(Database.readinessCheck(xa)))
+      config     <- ConfigLoader.load[OrdersConfig].toResource
+      xa         <- Database.transactor(config.db)
+      migrations <- Database.migrateInBackground(xa, config.db.schema)
+      _          <- OutboxRelay.runInBackground(xa, config.kafka, config.outbox, migrations.applied)
+      client     <- EmberClientBuilder.default[IO].build
+      random     <- Random.scalaUtilRandom[IO].toResource
+      worker     <- SagaWorker(
+        xa,
+        ListingsClient(client, config.listings, random),
+        PaymentsClient(client, config.payments, random),
+        config.saga,
+        config.outbox.table
+      ).toResource
+      _ <- SagaWorker.runInBackground(worker, config.saga, migrations.applied)
+      readiness = List(Database.readinessCheck(xa), migrations.readiness)
+      _ <- HttpServer.withStandardRoutes(
+        "orders",
+        config.http,
+        readiness,
+        OrderRoutes(OrderService(xa, config.outbox.table))
+      )
     yield ()
     app.useForever

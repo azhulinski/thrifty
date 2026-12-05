@@ -40,7 +40,7 @@ lazy val listings = project
   .settings(commonSettings)
 
 lazy val orders = project
-  .dependsOn(commonDep)
+  .dependsOn(commonDep, listings % "test->compile", paymentsMock % "test->compile") // real services in tests
   .settings(commonSettings)
 
 lazy val paymentsMock = Project("payments-mock", file("payments-mock"))

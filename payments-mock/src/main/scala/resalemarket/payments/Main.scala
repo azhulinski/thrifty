@@ -7,7 +7,7 @@ import pureconfig.ConfigReader
 import resalemarket.common.config.ConfigLoader
 import resalemarket.common.http.{HttpConfig, HttpServer}
 
-final case class PaymentsConfig(http: HttpConfig) derives ConfigReader
+final case class PaymentsConfig(http: HttpConfig, behaviour: Behaviour) derives ConfigReader
 
 object Main extends IOApp.Simple:
 
@@ -16,6 +16,7 @@ object Main extends IOApp.Simple:
   def run: IO[Unit] =
     val app = for
       config <- ConfigLoader.load[PaymentsConfig].toResource
-      _      <- HttpServer.withStandardRoutes("payments-mock", config.http, readiness = Nil)
+      mock   <- PaymentsMock.create(config.behaviour).toResource
+      _      <- HttpServer.withStandardRoutes("payments-mock", config.http, readiness = Nil, mock.routes)
     yield ()
     app.useForever

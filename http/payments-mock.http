@@ -1,0 +1,17 @@
+### Current misbehaviour
+GET http://localhost:8083/admin/behaviour
+
+### Make every charge time out after being recorded
+PUT http://localhost:8083/admin/behaviour
+Content-Type: application/json
+
+{"latencyMs": 100, "failureRate": 0.0, "timeoutRate": 1.0, "timeoutCharges": true, "unavailable": false, "hangForMs": 30000}
+
+### Back to normal
+PUT http://localhost:8083/admin/behaviour
+Content-Type: application/json
+
+{"latencyMs": 100, "failureRate": 0.1, "timeoutRate": 0.05, "timeoutCharges": true, "unavailable": false, "hangForMs": 30000}
+
+### Look up a payment by idempotency key (= order id)
+GET http://localhost:8083/payments/00000000-0000-0000-0000-000000000000

@@ -33,8 +33,10 @@ object TestPostgres:
 
   /** A migrated database for one service schema (user `<schema>_svc`, password `<schema>_pw`). */
   def migrated(schema: String): Resource[IO, HikariTransactor[IO]] =
+    container.flatMap(migratedOn(_, schema))
+
+  def migratedOn(pg: PostgreSQLContainer, schema: String): Resource[IO, HikariTransactor[IO]] =
     for
-      pg <- container
       xa <- Database.transactor(config(pg, s"${schema}_svc", s"${schema}_pw", schema))
       _  <- Database.migrate(xa, schema).toResource
     yield xa

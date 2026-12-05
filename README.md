@@ -13,8 +13,9 @@ Design decisions are recorded as ADRs in [`docs/adr`](docs/adr).
 | 0. Skeleton | multi-module build, Docker Compose infrastructure, `/health` and `/ready` on every service, CI |
 | 1. Listings | listings CRUD, keyset pagination, reserve / release / mark-sold that can sell a listing at most once and are idempotent per order ([ADR 0002](docs/adr/0002-preventing-double-selling.md)) |
 | 2. Outbox and Kafka | every listing change writes an event to an outbox table in the same transaction; a background relay publishes it to `listing-events` in a Kafka transaction, keeping per-listing order even with several relays ([ADR 0003](docs/adr/0003-transactional-outbox-with-polling-relay.md)) |
+| 3. Checkout saga | asynchronous `POST /checkout` (`202`), an orchestrated saga in Orders (reserve, charge, sell or compensate) that never compensates an unknown payment outcome and resumes after crashes; payments-mock with configurable failures ([ADR 0004](docs/adr/0004-checkout-saga.md)) |
 
-Orders, payments-mock and feed are still skeletons.
+Feed is still a skeleton.
 
 ## Listings API
 
@@ -50,6 +51,27 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-s
 ```
 
 Ready-made requests for IntelliJ's HTTP client are in [`http/listings.http`](http/listings.http).
+
+## Orders API
+
+| Method and path | Purpose | Responses |
+| --- | --- | --- |
+| `POST /checkout` | header `Idempotency-Key` (required), body `{"listingId", "buyerId"}`; creates a `PENDING` order and returns at once; the saga runs in the background | `202` + `Location`, `400`, `422` (key reused with a different body) |
+| `GET /orders/{id}` | current `status`, `sagaStep`, `amount`, `currency`, `lastError` | `200`, `404` |
+
+Statuses: `PENDING` → `CONFIRMED` (paid, listing sold), `CANCELLED` (payment failed; the listing is released), `REJECTED` (listing not available), or `PAYMENT_UNKNOWN` while the payment outcome cannot be determined; the order is re-checked until it can. The client never sends a price: the order takes the listing's price at reservation. Every status change is published to `order-events` (`OrderCreated`, `OrderPaymentUnknown`, `OrderConfirmed`, `OrderCancelled`, `OrderRejected`).
+
+## payments-mock API
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /payments` | header `Idempotency-Key`, body `{"amount", "currency"}`: `201` charged, `402` declined, `409` still processing, `422` key reused with a different body; a replay returns the stored outcome |
+| `GET /payments/{idempotencyKey}` | `SUCCEEDED`, `FAILED`, `PROCESSING` or `NOT_FOUND` (`404`) |
+| `GET` / `PUT /admin/behaviour` | read or change misbehaviour at runtime: `{"latencyMs", "failureRate", "timeoutRate", "timeoutCharges", "unavailable", "hangForMs"}` |
+
+A "timeout" records the charge (or drops it when `timeoutCharges` is false) and holds the response for `hangForMs`, longer than Orders waits. `unavailable` answers `503` to every payments call.
+
+Requests for all three services are in [`http/`](http).
 
 ## Architecture
 
@@ -93,6 +115,8 @@ sbt payments-mock/run
 sbt feed/run
 ```
 
+On Windows, several sbt processes in one directory clash over sbt's server lock. Instead, start them from one sbt shell: run `sbt`, then `listings/bgRun`, `orders/bgRun`, `payments-mock/bgRun`.
+
 Check it:
 
 ```bash
@@ -100,7 +124,7 @@ curl localhost:8081/health   # {"status":"UP"}: the process is alive
 curl localhost:8081/ready    # 200 when dependencies answer, 503 with details otherwise
 ```
 
-Listings applies its Flyway migrations on startup, in the background with retries. `/ready` stays `503` until they finish, so the service can start before PostgreSQL is up.
+Listings and Orders apply their Flyway migrations (`src/main/resources/db/migration/<schema>`) on startup, in the background with retries. `/ready` stays `503` until they finish, so the service can start before PostgreSQL is up.
 
 Reset all local data (needed after changing `docker/postgres/init`, which runs only on an empty volume):
 
@@ -116,11 +140,14 @@ Each service reads `src/main/resources/application.conf`. Every setting can be o
 | --- | --- | --- |
 | `HTTP_HOST`, `HTTP_PORT`, `HTTP_SHUTDOWN_TIMEOUT` | all | HTTP server bind address and graceful-shutdown drain time |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE`, `DB_CONNECTION_TIMEOUT` | listings, orders | PostgreSQL connection (the schema is fixed per service) |
-| `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_DELIVERY_TIMEOUT` | listings | Kafka connection; a publish attempt fails after the delivery timeout and is retried |
-| `OUTBOX_RELAY_ID` | listings | Kafka transactional id of the relay; must be unique per running instance (e.g. the pod name) |
-| `OUTBOX_BATCH_SIZE`, `OUTBOX_POLL_INTERVAL`, `OUTBOX_RETENTION`, `OUTBOX_CLEANUP_INTERVAL` | listings | relay batch size and idle poll interval; how long published rows are kept and how often they are deleted |
+| `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_DELIVERY_TIMEOUT` | listings, orders | Kafka connection; a publish attempt fails after the delivery timeout and is retried |
+| `OUTBOX_RELAY_ID` | listings, orders | Kafka transactional id of the relay; must be unique per running instance (e.g. the pod name) |
+| `OUTBOX_BATCH_SIZE`, `OUTBOX_POLL_INTERVAL`, `OUTBOX_RETENTION`, `OUTBOX_CLEANUP_INTERVAL` | listings, orders | relay batch size and idle poll interval; how long published rows are kept and how often they are deleted |
 | `DYNAMODB_ENDPOINT` | feed | emulator URL; set it to an empty string to use real AWS |
 | `AWS_REGION` | feed | AWS region |
+| `LISTINGS_URL`, `PAYMENTS_URL` | orders | where the saga calls Listings and payments-mock |
+| `SAGA_LEASE` | orders | how long a worker owns an order; a crashed worker's orders resume after it (must outlast one step with retries) |
+| `PAYMENTS_LATENCY`, `PAYMENTS_FAILURE_RATE`, `PAYMENTS_TIMEOUT_RATE`, `PAYMENTS_TIMEOUT_CHARGES` | payments-mock | initial misbehaviour (also changeable via `PUT /admin/behaviour`) |
 | `LOG_LEVEL` | all | root log level (default `INFO`) |
 
 ## Tests

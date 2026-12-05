@@ -44,6 +44,7 @@ object Database:
         .configure()
         .dataSource(xa.kernel)
         .schemas(schema)
+        .locations(s"classpath:db/migration/$schema") // per service: several services share a test classpath
         .createSchemas(false)
         .load()
         .migrate()
