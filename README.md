@@ -14,8 +14,21 @@ Design decisions are recorded as ADRs in [`docs/adr`](docs/adr).
 | 1. Listings | listings CRUD, keyset pagination, reserve / release / mark-sold that can sell a listing at most once and are idempotent per order ([ADR 0002](docs/adr/0002-preventing-double-selling.md)) |
 | 2. Outbox and Kafka | every listing change writes an event to an outbox table in the same transaction; a background relay publishes it to `listing-events` in a Kafka transaction, keeping per-listing order even with several relays ([ADR 0003](docs/adr/0003-transactional-outbox-with-polling-relay.md)) |
 | 3. Checkout saga | asynchronous `POST /checkout` (`202`), an orchestrated saga in Orders (reserve, charge, sell or compensate) that never compensates an unknown payment outcome and resumes after crashes; payments-mock with configurable failures ([ADR 0004](docs/adr/0004-checkout-saga.md)) |
+| 3a. Demo UI | one static page served by Orders: listings, buying, a flash sale with live counters, and a switch to make the payment provider misbehave ([ADR 0005](docs/adr/0005-minimal-demo-ui.md)) |
 
 Feed is still a skeleton.
+
+## Demo UI
+
+With the infrastructure and the Listings, Orders and payments-mock services running (see [Run locally](#run-locally)), open http://localhost:8082/demo.
+
+![Flash sale: 40 buyers, 1 confirmed, 39 rejected](docs/img/demo-flash-sale.png)
+
+- **Flash sale**: lists a new item and fires N concurrent checkouts at it from different buyers; live counters show exactly one `CONFIRMED`. `http://localhost:8082/demo#flash=30` starts one on load.
+- **Listings** and **My orders**: sell an item, buy it, and watch the order go from `202 Accepted` to its final status.
+- **Payment provider**: switch payments-mock to declining (the order is `CANCELLED` and the listing released), slow or down (the order waits in `PAYMENT_UNKNOWN`, the listing stays reserved).
+
+It is one static HTML file with plain JavaScript, served by Orders and calling the same public APIs as any client ([ADR 0005](docs/adr/0005-minimal-demo-ui.md)). If the services are not on `localhost`, pass `?listings=<url>&payments=<url>` and set `CORS_ALLOWED_ORIGINS` on Listings and payments-mock.
 
 ## Listings API
 
@@ -58,6 +71,7 @@ Ready-made requests for IntelliJ's HTTP client are in [`http/listings.http`](htt
 | --- | --- | --- |
 | `POST /checkout` | header `Idempotency-Key` (required), body `{"listingId", "buyerId"}`; creates a `PENDING` order and returns at once; the saga runs in the background | `202` + `Location`, `400`, `422` (key reused with a different body) |
 | `GET /orders/{id}` | current `status`, `sagaStep`, `amount`, `currency`, `lastError` | `200`, `404` |
+| `GET /demo` | the demo page (`/` redirects there) | `200` |
 
 Statuses: `PENDING` → `CONFIRMED` (paid, listing sold), `CANCELLED` (payment failed; the listing is released), `REJECTED` (listing not available), or `PAYMENT_UNKNOWN` while the payment outcome cannot be determined; the order is re-checked until it can. The client never sends a price: the order takes the listing's price at reservation. Every status change is published to `order-events` (`OrderCreated`, `OrderPaymentUnknown`, `OrderConfirmed`, `OrderCancelled`, `OrderRejected`).
 
@@ -139,6 +153,7 @@ Each service reads `src/main/resources/application.conf`. Every setting can be o
 | Variable | Applies to | Meaning |
 | --- | --- | --- |
 | `HTTP_HOST`, `HTTP_PORT`, `HTTP_SHUTDOWN_TIMEOUT` | all | HTTP server bind address and graceful-shutdown drain time |
+| `CORS_ALLOWED_ORIGINS` | all | comma-separated browser origins allowed to call the service; Listings and payments-mock allow the demo page (`http://localhost:8082`, `http://127.0.0.1:8082`) by default, empty turns CORS off |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE`, `DB_CONNECTION_TIMEOUT` | listings, orders | PostgreSQL connection (the schema is fixed per service) |
 | `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_DELIVERY_TIMEOUT` | listings, orders | Kafka connection; a publish attempt fails after the delivery timeout and is retried |
 | `OUTBOX_RELAY_ID` | listings, orders | Kafka transactional id of the relay; must be unique per running instance (e.g. the pod name) |

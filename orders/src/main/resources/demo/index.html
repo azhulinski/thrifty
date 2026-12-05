@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>resale-market demo</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #fff; --ink: #1d1d1b; --muted: #6b6a65; --line: #e3e1da;
+    --ok: #1f7a4d; --bad: #b3261e; --warn: #a86400; --wait: #3b5bab; --neutral: #8a8880;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+  header { padding: 20px 28px 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header p { margin: 0; color: var(--muted); }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 12px 28px 28px; max-width: 1280px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { margin: 0 0 4px; font-size: 16px; }
+  .hint { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+  form, .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  input, select, button { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  input[type=number] { width: 90px; }
+  button { cursor: pointer; background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.small { padding: 2px 10px; font-size: 13px; }
+  button:disabled { opacity: .4; cursor: default; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; }
+  th, td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .status { font-size: 12px; font-weight: 600; letter-spacing: .03em; }
+  .AVAILABLE, .CONFIRMED { color: var(--ok); }
+  .RESERVED, .PENDING { color: var(--wait); }
+  .PAYMENT_UNKNOWN { color: var(--warn); }
+  .SOLD, .REJECTED { color: var(--neutral); }
+  .CANCELLED, .error { color: var(--bad); }
+  .counters { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 10px; }
+  .counter { min-width: 110px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .counter b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
+  .dots { display: flex; flex-wrap: wrap; gap: 4px; }
+  .dot { width: 14px; height: 14px; border-radius: 3px; background: var(--wait); }
+  .dot.CONFIRMED { background: var(--ok); } .dot.REJECTED { background: var(--neutral); }
+  .dot.CANCELLED { background: var(--bad); } .dot.PAYMENT_UNKNOWN { background: var(--warn); }
+  #flash-result { font-weight: 600; min-height: 1.4em; margin-top: 10px; }
+  .error { font-size: 13px; min-height: 1.2em; margin: 6px 0 0; }
+  code { font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>resale-market</h1>
+  <p>Every item is unique: whatever happens, it is sold at most once.</p>
+</header>
+<main>
+  <section class="wide">
+    <h2>Flash sale</h2>
+    <p class="hint">Lists a new item, then fires N checkouts at it at the same moment, each from a different buyer.</p>
+    <div class="row">
+      <label>Buyers <input id="flash-n" type="number" min="2" max="200" value="30"></label>
+      <button id="flash-run">Start flash sale</button>
+      <span id="flash-listing" class="hint" style="margin:0"></span>
+    </div>
+    <div class="counters" id="flash-counters"></div>
+    <div class="dots" id="flash-dots"></div>
+    <div id="flash-result"></div>
+    <p class="error" id="flash-error"></p>
+  </section>
+
+  <section>
+    <h2>Listings</h2>
+    <p class="hint">Newest first, refreshed every 2 seconds.</p>
+    <form id="sell">
+      <input name="title" placeholder="Item title" required maxlength="200">
+      <input name="price" type="number" min="0.01" step="0.01" value="25.00" required>
+      <select name="currency"><option>EUR</option><option>USD</option></select>
+      <button>Sell</button>
+    </form>
+    <p class="error" id="sell-error"></p>
+    <table>
+      <thead><tr><th>Item</th><th class="num">Price</th><th>Status</th><th></th></tr></thead>
+      <tbody id="listings"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>My orders</h2>
+    <p class="hint">Checkout returns <code>202 Accepted</code> at once; the status is polled until it is final.</p>
+    <table>
+      <thead><tr><th>Item</th><th class="num">Amount</th><th>Status</th><th>Detail</th></tr></thead>
+      <tbody id="orders"></tbody>
+    </table>
+    <p class="error" id="buy-error"></p>
+
+    <h2 style="margin-top:22px">Payment provider</h2>
+    <p class="hint">Switch the fake provider to see compensation (declines) and <code>PAYMENT_UNKNOWN</code> (slow, down).</p>
+    <div class="row">
+      <select id="provider">
+        <option value="custom" hidden>as configured</option>
+        <option value="reliable">Reliable</option>
+        <option value="declines">Declines every charge</option>
+        <option value="slow">Slow (5 s, longer than the saga waits)</option>
+        <option value="down">Down</option>
+      </select>
+      <span id="provider-state" class="hint" style="margin:0"></span>
+    </div>
+    <p class="error" id="provider-error"></p>
+  </section>
+</main>
+
+<script>
+"use strict";
+// Override with ?listings=...&payments=... when the services are not on localhost.
+const params = new URLSearchParams(location.search);
+const LISTINGS = params.get("listings") || `${location.protocol}//${location.hostname}:8081`;
+const PAYMENTS = params.get("payments") || `${location.protocol}//${location.hostname}:8083`;
+const FINAL = new Set(["CONFIRMED", "CANCELLED", "REJECTED"]);
+const ORDER_STATES = ["PENDING", "PAYMENT_UNKNOWN", "CONFIRMED", "REJECTED", "CANCELLED"];
+
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const persistentId = key => localStorage[key] || (localStorage[key] = crypto.randomUUID());
+const me = { seller: persistentId("demo-seller"), buyer: persistentId("demo-buyer") };
+const titles = new Map();
+
+async function call(method, url, body, headers = {}) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { "Content-Type": "application/json", ...headers } : headers,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.detail || data?.title || `${method} ${url}: ${res.status}`);
+  return data;
+}
+
+const createListing = (title, price, currency) =>
+  call("POST", `${LISTINGS}/listings`, { sellerId: me.seller, title, description: "Listed from the demo page", price, currency });
+
+const checkout = (listingId, buyerId) =>
+  call("POST", "/checkout", { listingId, buyerId }, { "Idempotency-Key": crypto.randomUUID() });
+
+const getOrder = id => call("GET", `/orders/${id}`);
+
+async function untilFinal(order, onChange) {
+  while (!FINAL.has(order.status)) {
+    await sleep(400);
+    try { order = await getOrder(order.id); onChange(order); } catch { /* keep polling */ }
+  }
+  return order;
+}
+
+function cell(row, text, cls) {
+  const td = row.insertCell();
+  td.textContent = text;
+  if (cls) td.className = cls;
+  return td;
+}
+
+const money = (amount, currency) => amount == null ? "" : `${Number(amount).toFixed(2)} ${currency}`;
+
+// Listings
+async function refreshListings() {
+  try {
+    const page = await call("GET", `${LISTINGS}/listings?limit=15`);
+    const body = $("listings");
+    body.replaceChildren();
+    for (const l of page.items) {
+      titles.set(l.id, l.title);
+      const row = body.insertRow();
+      cell(row, l.title);
+      cell(row, money(l.price, l.currency), "num");
+      cell(row, l.status, `status ${l.status}`);
+      const buy = document.createElement("button");
+      buy.className = "small";
+      buy.textContent = "Buy";
+      buy.disabled = l.status !== "AVAILABLE";
+      buy.onclick = () => buyOne(l.id);
+      row.insertCell().append(buy);
+    }
+    $("sell-error").textContent = "";
+  } catch (e) {
+    $("sell-error").textContent = `Listings unreachable at ${LISTINGS}: ${e.message}`;
+  }
+}
+
+$("sell").onsubmit = async e => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try {
+    await createListing(f.get("title"), f.get("price"), f.get("currency"));
+    e.target.reset();
+    refreshListings();
+  } catch (err) { $("sell-error").textContent = err.message; }
+};
+
+// My orders
+async function buyOne(listingId) {
+  $("buy-error").textContent = "";
+  try {
+    const row = $("orders").insertRow(0);
+    const render = o => {
+      row.replaceChildren();
+      cell(row, titles.get(o.listingId) || o.listingId);
+      cell(row, money(o.amount, o.currency), "num");
+      cell(row, o.status, `status ${o.status}`);
+      cell(row, o.lastError || o.sagaStep.toLowerCase().replace("_", " "), "hint");
+    };
+    const order = await checkout(listingId, me.buyer);
+    render(order);
+    refreshListings();
+    await untilFinal(order, render);
+    refreshListings();
+  } catch (e) { $("buy-error").textContent = e.message; }
+}
+
+// Flash sale
+function drawFlash(orders) {
+  const counts = Object.fromEntries(ORDER_STATES.map(s => [s, 0]));
+  orders.forEach(o => counts[o.status]++);
+  $("flash-counters").replaceChildren(...ORDER_STATES.map(s => {
+    const c = document.createElement("div");
+    c.className = "counter";
+    const n = document.createElement("b");
+    n.className = s;
+    n.textContent = counts[s];
+    c.append(n, s.replace("_", " ").toLowerCase());
+    return c;
+  }));
+  $("flash-dots").replaceChildren(...orders.map(o => {
+    const d = document.createElement("span");
+    d.className = `dot ${o.status}`;
+    d.title = o.status;
+    return d;
+  }));
+  return counts;
+}
+
+async function flashSale(n) {
+  $("flash-run").disabled = true;
+  $("flash-error").textContent = "";
+  $("flash-result").textContent = "";
+  try {
+    const listing = await createListing(`Flash sale item ${new Date().toLocaleTimeString()}`, "99.00", "EUR");
+    $("flash-listing").textContent = `Listing ${listing.id.slice(0, 8)}…`;
+    refreshListings();
+    const buyers = Array.from({ length: n }, () => crypto.randomUUID());
+    const orders = await Promise.all(buyers.map(b => checkout(listing.id, b)));
+    drawFlash(orders);
+    await Promise.all(orders.map((o, i) => untilFinal(o, u => { orders[i] = u; drawFlash(orders); })));
+    const counts = drawFlash(orders);
+    const after = await call("GET", `${LISTINGS}/listings/${listing.id}`);
+    $("flash-result").textContent =
+      `${n} buyers: ${counts.CONFIRMED} confirmed, ${counts.REJECTED} rejected, ${counts.CANCELLED} cancelled. ` +
+      `The listing is ${after.status}.`;
+    refreshListings();
+  } catch (e) {
+    $("flash-error").textContent = e.message;
+  } finally {
+    $("flash-run").disabled = false;
+  }
+}
+
+$("flash-run").onclick = () => flashSale(Math.max(2, Math.min(200, Number($("flash-n").value) || 30)));
+
+// Payment provider
+const MODES = {
+  reliable: { latencyMs: 100, failureRate: 0, timeoutRate: 0, unavailable: false },
+  declines: { latencyMs: 100, failureRate: 1, timeoutRate: 0, unavailable: false },
+  slow: { latencyMs: 5000, failureRate: 0, timeoutRate: 0, unavailable: false },
+  down: { latencyMs: 100, failureRate: 0, timeoutRate: 0, unavailable: true }
+};
+
+const modeOf = b => Object.keys(MODES).find(k => Object.entries(MODES[k]).every(([f, v]) => b[f] === v)) || "custom";
+
+function showBehaviour(b) {
+  $("provider").value = modeOf(b);
+  $("provider-state").textContent =
+    `failure ${Math.round(b.failureRate * 100)}%, timeouts ${Math.round(b.timeoutRate * 100)}%, latency ${b.latencyMs} ms`;
+}
+
+async function loadBehaviour() {
+  try { showBehaviour(await call("GET", `${PAYMENTS}/admin/behaviour`)); $("provider-error").textContent = ""; }
+  catch (e) { $("provider-error").textContent = `payments-mock unreachable at ${PAYMENTS}: ${e.message}`; }
+}
+
+$("provider").onchange = async e => {
+  try {
+    const current = await call("GET", `${PAYMENTS}/admin/behaviour`);
+    showBehaviour(await call("PUT", `${PAYMENTS}/admin/behaviour`, { ...current, ...MODES[e.target.value] }));
+  } catch (err) { $("provider-error").textContent = err.message; }
+};
+
+drawFlash([]);
+refreshListings();
+loadBehaviour();
+setInterval(refreshListings, 2000);
+// #flash=N starts a flash sale on load (handy for a shared demo link)
+const auto = /^#flash=(\d+)$/.exec(location.hash);
+if (auto) flashSale(Math.max(2, Math.min(200, Number(auto[1]))));
+</script>
+</body>
+</html>

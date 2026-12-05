@@ -2,6 +2,7 @@ package resalemarket.orders
 
 import cats.effect.std.Random
 import cats.effect.{IO, IOApp}
+import cats.syntax.semigroupk.*
 import org.http4s.ember.client.EmberClientBuilder
 import org.typelevel.log4cats.LoggerFactory
 import org.typelevel.log4cats.slf4j.Slf4jFactory
@@ -11,7 +12,7 @@ import resalemarket.common.db.{Database, DbConfig}
 import resalemarket.common.http.{HttpConfig, HttpServer}
 import resalemarket.common.outbox.{KafkaConfig, OutboxConfig, OutboxRelay}
 import resalemarket.orders.clients.{ClientConfig, ListingsClient, PaymentsClient}
-import resalemarket.orders.http.OrderRoutes
+import resalemarket.orders.http.{DemoRoutes, OrderRoutes}
 import resalemarket.orders.saga.{SagaConfig, SagaWorker}
 
 final case class OrdersConfig(
@@ -49,7 +50,7 @@ object Main extends IOApp.Simple:
         "orders",
         config.http,
         readiness,
-        OrderRoutes(OrderService(xa, config.outbox.table))
+        OrderRoutes(OrderService(xa, config.outbox.table)) <+> DemoRoutes()
       )
     yield ()
     app.useForever
