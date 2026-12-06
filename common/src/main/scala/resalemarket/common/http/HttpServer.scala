@@ -18,9 +18,17 @@ import resalemarket.common.metrics.Metrics
 
 import scala.concurrent.duration.*
 
-/** `corsAllowedOrigins`: comma-separated browser origins (e.g. `http://localhost:8082`); empty disables CORS. */
-final case class HttpConfig(host: String, port: Int, shutdownTimeout: FiniteDuration, corsAllowedOrigins: String = "")
-    derives ConfigReader:
+/** `corsAllowedOrigins`: comma-separated browser origins (e.g. `http://localhost:8082`); empty disables CORS.
+  * `maxConnections`: open connections the server accepts; beyond it new connections wait in the OS backlog and are then
+  * refused.
+  */
+final case class HttpConfig(
+    host: String,
+    port: Int,
+    shutdownTimeout: FiniteDuration,
+    corsAllowedOrigins: String = "",
+    maxConnections: Int = 1024
+) derives ConfigReader:
   def allowedOrigins: Set[String] = corsAllowedOrigins.split(',').map(_.trim).filter(_.nonEmpty).toSet
 
 object HttpServer:
@@ -86,6 +94,7 @@ object HttpServer:
         .withPort(port)
         .withHttpApp(app)
         .withShutdownTimeout(config.shutdownTimeout)
+        .withMaxConnections(config.maxConnections)
         .build
     yield server
 

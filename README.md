@@ -18,6 +18,7 @@ Design decisions are recorded as ADRs in [`docs/adr`](docs/adr).
 | 4. Consumers and failure handling | an idempotent Kafka consumer in `common` (dedup by `eventId`, retries, DLQ with metadata); Listings builds a local order view from `order-events` and a reconciliation job releases reservations whose order failed, only on positive evidence ([ADR 0006](docs/adr/0006-delivery-semantics.md)) |
 | 5. Feed | follows and per-user feeds in DynamoDB, built by fan-out on write from `listing-events`; idempotent through deterministic item keys, paginated, TTL-bounded ([ADR 0007](docs/adr/0007-feed-on-dynamodb.md)) |
 | 6. Observability | JSON logs carrying the correlation id across HTTP and Kafka; Prometheus metrics on `/metrics` (HTTP, outbox backlog, consumer lag and outcomes, saga, reconciliation, JVM); Prometheus and Grafana in Compose with a committed dashboard ([ADR 0008](docs/adr/0008-observability.md)) |
+| 7. Load testing | Gatling simulation (browse, sell, flash sale with polling) that checks the invariant itself; the bottleneck found and fixed: status polling starved the saga of database connections, so background work got its own pool, and Orders accepts more connections ([load-testing.md](docs/load-testing.md), [ADR 0009](docs/adr/0009-load-testing-and-connection-bulkheads.md)) |
 
 
 ## Demo UI
@@ -137,6 +138,7 @@ With the services running and `docker compose up -d`, open Grafana at http://loc
 | consumer lag; consumed records by outcome; dead-lettered | `consumer_lag_records`, `consumer_records_total{outcome}` |
 | saga outcomes, open orders by status | `saga_status_changes_total`, `saga_open_orders` |
 | reconciliation anomalies | `reconciliation_stuck_reservations{result="anomaly"}` |
+| DB connection pool (active, pending, max) | `db_pool_connections{pool, state}` |
 
 **Following one checkout across services.** Logs are JSON lines with the correlation id in `mdc.correlationId`. Send your own id, or take it from the `X-Correlation-Id` response header:
 
@@ -233,8 +235,10 @@ Each service reads `src/main/resources/application.conf`. Every setting can be o
 | Variable | Applies to | Meaning |
 | --- | --- | --- |
 | `HTTP_HOST`, `HTTP_PORT`, `HTTP_SHUTDOWN_TIMEOUT` | all | HTTP server bind address and graceful-shutdown drain time |
+| `HTTP_MAX_CONNECTIONS` | all | open connections a service accepts (Orders 4096, others 1024) |
 | `CORS_ALLOWED_ORIGINS` | all | comma-separated browser origins allowed to call the service; Listings, payments-mock and Feed allow the demo page (`http://localhost:8082`, `http://127.0.0.1:8082`) by default, empty turns CORS off |
 | `DB_URL`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_SIZE`, `DB_CONNECTION_TIMEOUT` | listings, orders | PostgreSQL connection (the schema is fixed per service) |
+| `DB_BACKGROUND_POOL_SIZE` | orders | a separate pool for the saga and the outbox relay (default 10; 0 = share the API pool), so API traffic cannot starve them |
 | `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_DELIVERY_TIMEOUT` | listings, orders | Kafka connection; a publish attempt fails after the delivery timeout and is retried |
 | `OUTBOX_RELAY_ID` | listings, orders | Kafka transactional id of the relay; must be unique per running instance (e.g. the pod name) |
 | `OUTBOX_BATCH_SIZE`, `OUTBOX_POLL_INTERVAL`, `OUTBOX_RETENTION`, `OUTBOX_CLEANUP_INTERVAL` | listings, orders | relay batch size and idle poll interval; how long published rows are kept and how often they are deleted |
@@ -256,6 +260,13 @@ Each service reads `src/main/resources/application.conf`. Every setting can be o
 sbt test               # unit and integration tests; integration tests start containers via Testcontainers
 sbt scalafmtAll        # format the code
 sbt scalafmtCheckAll   # formatting check, as run in CI
+```
+
+Load test against a running system (all services up), results in `gatling/target/gatling/`; see [docs/load-testing.md](docs/load-testing.md):
+
+```bash
+sbt gatling/Gatling/test
+docker compose exec -T postgres psql -U postgres -d resale < gatling/verify-flash-sale.sql   # invariant check
 ```
 
 CI (GitHub Actions) runs the formatting check and `sbt test` on every push and pull request. CI compiles with `-Werror`.

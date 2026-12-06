@@ -4,6 +4,7 @@ import cats.effect.IO
 import cats.syntax.all.*
 import doobie.*
 import doobie.implicits.*
+import doobie.util.transactor.Strategy
 import resalemarket.common.CorrelationId
 import resalemarket.common.outbox.Outbox
 import resalemarket.orders.db.OrderSql
@@ -19,6 +20,9 @@ trait OrderService:
 object OrderService:
 
   def apply(xa: Transactor[IO], outboxTable: String = "outbox"): OrderService = new OrderService:
+
+    // a single-row read needs no transaction: autocommit makes each status poll one round trip instead of three
+    private val reads = Transactor.strategy.set(xa, Strategy.void)
 
     def checkout(key: String, req: CheckoutRequest)(using cid: CorrelationId): IO[Either[CheckoutError, Order]] =
       (IO.randomUUID, IO.randomUUID).flatMapN { (id, eventId) =>
@@ -36,4 +40,4 @@ object OrderService:
         tx.transact(xa)
       }
 
-    def get(id: UUID): IO[Option[Order]] = OrderSql.find(id).transact(xa)
+    def get(id: UUID): IO[Option[Order]] = OrderSql.find(id).transact(reads)

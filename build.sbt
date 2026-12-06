@@ -20,7 +20,7 @@ lazy val commonSettings = Seq(
 )
 
 lazy val root = (project in file("."))
-  .aggregate(common, listings, orders, paymentsMock, feed)
+  .aggregate(common, listings, orders, paymentsMock, feed, gatling)
   .settings(
     name           := "resale-market",
     publish / skip := true
@@ -55,3 +55,14 @@ lazy val feed = project
   .dependsOn(commonDep)
   .settings(commonSettings)
   .settings(libraryDependencies += dynamodb)
+
+// Load tests against a running system; Gatling's Scala DSL is built for Scala 2.13 (ADR 0009)
+lazy val gatling = project
+  .enablePlugins(GatlingPlugin)
+  .settings(
+    scalaVersion := "2.13.18",
+    libraryDependencies ++= Dependencies.gatling,
+    publish / skip := true,
+    Test / test    := {}, // simulations run only with gatling/Gatling/test
+    Gatling / javaOptions ++= sys.props.collect { case (k, v) if k.startsWith("load.") => s"-D$k=$v" }.toSeq
+  )

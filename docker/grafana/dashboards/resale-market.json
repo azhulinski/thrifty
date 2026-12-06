@@ -665,7 +665,7 @@
     {
       "id": 16,
       "type": "row",
-      "title": "JVM",
+      "title": "Resources",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -678,8 +678,8 @@
     {
       "id": 17,
       "type": "timeseries",
-      "title": "Heap used",
-      "description": "",
+      "title": "DB connection pool",
+      "description": "Connections in use and threads waiting for one. active = max with pending > 0 means the pool is the bottleneck.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -687,7 +687,55 @@
       "gridPos": {
         "x": 0,
         "y": 32,
-        "w": 12,
+        "w": 8,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "db_pool_connections{state=~\"active|pending|max\"}",
+          "legendFormat": "{{pool}} {{state}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Heap used",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 32,
+        "w": 8,
         "h": 8
       },
       "fieldConfig": {
@@ -724,7 +772,7 @@
       ]
     },
     {
-      "id": 18,
+      "id": 19,
       "type": "timeseries",
       "title": "Live threads",
       "description": "",
@@ -733,9 +781,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 32,
-        "w": 12,
+        "w": 8,
         "h": 8
       },
       "fieldConfig": {

@@ -59,6 +59,14 @@ final class Metrics private (val registry: PrometheusRegistry):
     .labelNames("topic", "group")
     .register(registry)
 
+  /** Sampled from HikariCP: `pending` > 0 means requests are waiting for a connection. */
+  val dbPool: Gauge = Gauge
+    .builder()
+    .name("db_pool_connections")
+    .help("Database connections by state: active, idle, pending (threads waiting for a connection), max")
+    .labelNames("pool", "state")
+    .register(registry)
+
   def scrape: IO[String] = IO.blocking {
     val out = ByteArrayOutputStream()
     PrometheusTextFormatWriter.create().write(out, registry.scrape())

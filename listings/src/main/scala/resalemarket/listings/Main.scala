@@ -34,6 +34,7 @@ object Main extends IOApp.Simple:
       metrics    <- Metrics.create.toResource
       xa         <- Database.transactor(config.db)
       migrations <- Database.migrateInBackground(xa, config.db.schema)
+      _          <- Database.poolMetrics(xa, config.db.schema, metrics)
       service = ListingService(xa, config.outbox.table)
       _ <- OutboxRelay.runInBackground(xa, config.kafka, config.outbox, migrations.applied, metrics)
       _ <- IdempotentConsumer.runInBackground(

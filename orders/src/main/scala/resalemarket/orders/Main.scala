@@ -1,8 +1,9 @@
 package resalemarket.orders
 
 import cats.effect.std.Random
-import cats.effect.{IO, IOApp}
-import cats.syntax.semigroupk.*
+import cats.effect.{IO, IOApp, Resource}
+import doobie.hikari.HikariTransactor
+import cats.syntax.all.*
 import org.http4s.ember.client.EmberClientBuilder
 import org.typelevel.log4cats.LoggerFactory
 import org.typelevel.log4cats.slf4j.Slf4jFactory
@@ -32,15 +33,22 @@ object Main extends IOApp.Simple:
 
   def run: IO[Unit] =
     val app = for
-      config     <- ConfigLoader.load[OrdersConfig].toResource
-      metrics    <- Metrics.create.toResource
-      xa         <- Database.transactor(config.db)
+      config  <- ConfigLoader.load[OrdersConfig].toResource
+      metrics <- Metrics.create.toResource
+      xa      <- Database.transactor(config.db, "orders-api")
+      // bulkhead: polling clients can exhaust the API pool, but never the saga that answers them
+      workerXa <-
+        if config.db.backgroundPoolSize > 0 then
+          Database.transactor(config.db, "orders-background", Some(config.db.backgroundPoolSize))
+        else Resource.pure[IO, HikariTransactor[IO]](xa)
       migrations <- Database.migrateInBackground(xa, config.db.schema)
-      _          <- OutboxRelay.runInBackground(xa, config.kafka, config.outbox, migrations.applied, metrics)
+      _          <- Database.poolMetrics(xa, "orders-api", metrics)
+      _          <- Database.poolMetrics(workerXa, "orders-background", metrics).whenA(workerXa ne xa)
+      _          <- OutboxRelay.runInBackground(workerXa, config.kafka, config.outbox, migrations.applied, metrics)
       client     <- EmberClientBuilder.default[IO].build
       random     <- Random.scalaUtilRandom[IO].toResource
       worker     <- SagaWorker(
-        xa,
+        workerXa,
         ListingsClient(client, config.listings, random),
         PaymentsClient(client, config.payments, random),
         config.saga,

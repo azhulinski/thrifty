@@ -19,6 +19,7 @@ object Dependencies {
     val testcontainersS = "0.44.1"
     val testcontainers  = "2.0.5"
     val prometheus      = "1.10.0"
+    val gatling         = "3.16.1"
   }
 
   val catsEffect = "org.typelevel" %% "cats-effect" % V.catsEffect
@@ -64,6 +65,11 @@ object Dependencies {
   val kafka = "com.github.fd4s" %% "fs2-kafka" % V.fs2Kafka
 
   val dynamodb = "software.amazon.awssdk" % "dynamodb" % V.awsSdk
+
+  val gatling = Seq(
+    "io.gatling.highcharts" % "gatling-charts-highcharts" % V.gatling % Test,
+    "io.gatling"            % "gatling-test-framework"    % V.gatling % Test
+  )
 
   val testDeps = Seq(
     "org.scalameta"     %% "munit"                           % V.munit           % Test,
