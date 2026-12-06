@@ -7,6 +7,7 @@ import org.http4s.dsl.io.*
 import org.http4s.implicits.*
 import org.typelevel.ci.*
 import org.typelevel.log4cats.noop.NoOpLogger
+import resalemarket.common.metrics.Metrics
 
 import scala.concurrent.duration.*
 
@@ -15,7 +16,7 @@ class CorsSuite extends CatsEffectSuite:
   private val routes = HttpRoutes.of[IO] { case POST -> Root / "things" => Created("ok") }
 
   private def app(origins: String) =
-    HttpServer.httpApp(HttpConfig("0.0.0.0", 0, 1.second, origins), Nil, routes, NoOpLogger[IO])
+    HttpServer.httpApp(HttpConfig("0.0.0.0", 0, 1.second, origins), Nil, routes, Metrics.unregistered(), NoOpLogger[IO])
 
   private def from(origin: String, method: Method = Method.POST) =
     Request[IO](method, uri"/things").putHeaders(Header.Raw(ci"Origin", origin))

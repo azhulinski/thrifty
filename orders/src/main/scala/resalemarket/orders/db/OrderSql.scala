@@ -65,3 +65,10 @@ object OrderSql:
                version = version + 1, updated_at = now()
            where id = ${order.id} and version = ${order.version}
            returning """ ++ columns).query[Order].option
+
+  /** Unfinished orders by status, for the open-orders gauge. */
+  def openByStatus: ConnectionIO[Map[OrderStatus, Long]] =
+    sql"select status, count(*) from orders where saga_step <> ${SagaStep.DONE} group by status"
+      .query[(OrderStatus, Long)]
+      .to[List]
+      .map(_.toMap)

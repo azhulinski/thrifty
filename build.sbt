@@ -29,7 +29,11 @@ lazy val root = (project in file("."))
 lazy val common = project
   .settings(commonSettings)
   .settings(
-    libraryDependencies ++= Seq(catsEffect, pureconfig, kafka) ++ http4s ++ circe ++ doobie ++ flyway ++ logging,
+    libraryDependencies ++= Seq(
+      catsEffect,
+      pureconfig,
+      kafka
+    ) ++ http4s ++ circe ++ doobie ++ flyway ++ logging ++ metrics,
     Test / unmanagedResourceDirectories += (ThisBuild / baseDirectory).value / "docker" / "postgres" / "init"
   )
 

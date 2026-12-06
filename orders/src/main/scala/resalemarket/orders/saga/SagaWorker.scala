@@ -6,7 +6,7 @@ import cats.effect.syntax.all.*
 import cats.syntax.all.*
 import doobie.*
 import doobie.implicits.*
-import org.typelevel.log4cats.{Logger, LoggerFactory}
+import org.typelevel.log4cats.{LoggerFactory, StructuredLogger}
 import pureconfig.ConfigReader
 import resalemarket.common.outbox.Outbox
 import resalemarket.common.{Backoff, Retry}
@@ -35,7 +35,8 @@ final class SagaWorker(
     config: SagaConfig,
     outboxTable: String,
     random: Random[IO],
-    logger: Logger[IO]
+    logger: StructuredLogger[IO],
+    metrics: SagaMetrics
 ):
   private val backoff = Backoff(config.retryInitial, config.retryMax)
 
@@ -46,16 +47,30 @@ final class SagaWorker(
     }
 
   private def drive(order: Order): IO[Unit] =
+    val ctx = Map("correlationId" -> order.correlationId, "orderId" -> order.id.toString)
     for
       outcome <- execute(order)
       next = Saga.decide(order, outcome)
       saved <- persist(order, next)
       _     <- saved match
-        case None => logger.warn(s"Order ${order.id}: lease lost, skipping")
-        case Some(o) if o.step != SagaStep.DONE && next.retry.isEmpty => drive(o)
-        case Some(o)                                                  =>
-          next.retry.traverse_(why => logger.warn(s"Order ${o.id} step ${o.step} failed (attempt ${o.attempts}): $why"))
+        case None    => logger.warn(ctx)(s"Order ${order.id}: lease lost, skipping")
+        case Some(o) =>
+          next.retry match
+            case Some(why) =>
+              IO(metrics.stepFailures.labelValues(order.step.toString).inc()) >>
+                logger.warn(ctx)(s"Order ${o.id} step ${o.step} failed (attempt ${o.attempts}): $why")
+            case None =>
+              logger.info(ctx)(s"Order ${o.id}: ${order.step} -> ${o.step}, status ${o.status}") >>
+                drive(o).whenA(o.step != SagaStep.DONE)
     yield ()
+
+  def sampleOpenOrders: IO[Unit] =
+    OrderSql.openByStatus.transact(xa).flatMap { counts =>
+      IO(
+        OrderStatus.values
+          .foreach(s => metrics.openOrders.labelValues(s.toString).set(counts.getOrElse(s, 0L).toDouble))
+      )
+    }
 
   /** Every call is idempotent per order id, so re-running a step after a crash is safe. */
   private def execute(order: Order): IO[StepOutcome] =
@@ -83,6 +98,9 @@ final class SagaWorker(
           case _                                   => ().pure[ConnectionIO]
         }
         .transact(xa)
+      _ <- saved
+        .filter(_.status != order.status)
+        .traverse_(o => IO(metrics.statusChanges.labelValues(o.status.toString).inc()))
     yield saved
 
 object SagaWorker:
@@ -92,13 +110,14 @@ object SagaWorker:
       listings: ListingsClient,
       payments: PaymentsClient,
       config: SagaConfig,
-      outboxTable: String
+      outboxTable: String,
+      metrics: SagaMetrics = SagaMetrics.unregistered()
   )(using
       lf: LoggerFactory[IO]
   ): IO[SagaWorker] =
     Random
       .scalaUtilRandom[IO]
-      .map(new SagaWorker(xa, listings, payments, config, outboxTable, _, lf.getLoggerFromName("saga")))
+      .map(new SagaWorker(xa, listings, payments, config, outboxTable, _, lf.getLoggerFromName("saga"), metrics))
 
   /** Polls once `ready` completes (e.g. migrations applied) until released. */
   def runInBackground(worker: SagaWorker, config: SagaConfig, ready: IO[Unit])(using
@@ -109,4 +128,6 @@ object SagaWorker:
       .handleErrorWith(e => logger.warn(s"Saga round failed: ${e.getMessage}").as(0))
       .flatMap(n => IO.sleep(config.pollInterval).whenA(n == 0))
       .foreverM
-    (ready >> loop).background.void
+    val sampling = (worker.sampleOpenOrders.handleErrorWith(e => logger.debug(s"Sampling failed: ${e.getMessage}")) >>
+      IO.sleep(5.seconds)).foreverM
+    (ready >> IO.both(loop, sampling)).background.void

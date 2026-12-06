@@ -17,6 +17,7 @@ Design decisions are recorded as ADRs in [`docs/adr`](docs/adr).
 | 3a. Demo UI | one static page served by Orders: listings, buying, a flash sale with live counters, and a switch to make the payment provider misbehave ([ADR 0005](docs/adr/0005-minimal-demo-ui.md)) |
 | 4. Consumers and failure handling | an idempotent Kafka consumer in `common` (dedup by `eventId`, retries, DLQ with metadata); Listings builds a local order view from `order-events` and a reconciliation job releases reservations whose order failed, only on positive evidence ([ADR 0006](docs/adr/0006-delivery-semantics.md)) |
 | 5. Feed | follows and per-user feeds in DynamoDB, built by fan-out on write from `listing-events`; idempotent through deterministic item keys, paginated, TTL-bounded ([ADR 0007](docs/adr/0007-feed-on-dynamodb.md)) |
+| 6. Observability | JSON logs carrying the correlation id across HTTP and Kafka; Prometheus metrics on `/metrics` (HTTP, outbox backlog, consumer lag and outcomes, saga, reconciliation, JVM); Prometheus and Grafana in Compose with a committed dashboard ([ADR 0008](docs/adr/0008-observability.md)) |
 
 
 ## Demo UI
@@ -123,6 +124,47 @@ Feed consumes `listing-events` and, on `ListingCreated` or `ListingSold`, writes
 
 Requests for all four services are in [`http/`](http).
 
+## Observability
+
+With the services running and `docker compose up -d`, open Grafana at http://localhost:3000. The provisioned **resale-market** dashboard is the home page. Prometheus is at http://localhost:9090 and scrapes every service's `/metrics` every 5 s ([ADR 0008](docs/adr/0008-observability.md)).
+
+![Grafana dashboard during a load run](docs/img/grafana-dashboard.png)
+
+| Panel | Metric |
+| --- | --- |
+| request rate, 5xx, p99 latency per route | `http_server_request_duration_seconds` (route ids replaced by `{id}`) |
+| outbox backlog and oldest unpublished event | `outbox_backlog_events`, `outbox_oldest_unpublished_age_seconds` |
+| consumer lag; consumed records by outcome; dead-lettered | `consumer_lag_records`, `consumer_records_total{outcome}` |
+| saga outcomes, open orders by status | `saga_status_changes_total`, `saga_open_orders` |
+| reconciliation anomalies | `reconciliation_stuck_reservations{result="anomaly"}` |
+
+**Following one checkout across services.** Logs are JSON lines with the correlation id in `mdc.correlationId`. Send your own id, or take it from the `X-Correlation-Id` response header:
+
+```bash
+curl -X POST localhost:8082/checkout -H 'X-Correlation-Id: trace-42' -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' -d '{"listingId": "…", "buyerId": "…"}'
+```
+
+The id travels with the saga's HTTP calls, in every Kafka event (in the envelope, and as the `X-Correlation-Id` record header), and through the consumers. With each service's output saved to a file, this prints the whole story:
+
+```bash
+cat listings.log orders.log payments.log feed.log | grep '"correlationId":"trace-42"' | jq -r '[.loggerName, .formattedMessage] | join("  ")'
+```
+
+The output looks like this:
+
+```
+orders                  POST /checkout -> 202 in 125 ms
+saga                    Order 93bf…: RESERVE -> CHARGE, status PENDING
+listings                POST /listings/{…}/reserve -> 200 in 67 ms
+payments-mock           POST /payments -> 201 in 142 ms
+saga                    Order 93bf…: CHARGE -> MARK_SOLD, status PENDING
+listings                POST /listings/{…}/mark-sold -> 200 in 19 ms
+saga                    Order 93bf…: MARK_SOLD -> DONE, status CONFIRMED
+consumer-order-events   Applied OrderConfirmed … from order-events-4@61
+consumer-listing-events Applied ListingSold … from listing-events-5@10
+```
+
 ## Architecture
 
 | Module | Responsibility | Storage | Port |
@@ -155,6 +197,8 @@ docker compose up -d
 | Kafka 4.4 (KRaft) | `localhost:9092` | topics `listing-events`, `order-events` and their `.dlq` topics, 6 partitions each, created by `kafka-init`; auto-creation is off |
 | Kafka UI | http://localhost:8080 | for inspecting topics |
 | DynamoDB Local | http://localhost:8000 | in-memory |
+| Prometheus | http://localhost:9090 | scrapes the services on the host (`host.docker.internal:8081–8084`) |
+| Grafana | http://localhost:3000 | anonymous admin (local only); the resale-market dashboard is provisioned |
 
 Start a service (each in its own terminal):
 

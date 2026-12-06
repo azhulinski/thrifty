@@ -13,6 +13,7 @@ import org.typelevel.log4cats.slf4j.Slf4jFactory
 import fs2.kafka.*
 import resalemarket.common.db.Database
 import resalemarket.common.events.EventEnvelope
+import resalemarket.common.metrics.Metrics
 import resalemarket.common.outbox.KafkaConfig
 import resalemarket.common.testkit.{TestKafka, TestPostgres}
 
@@ -45,6 +46,10 @@ class IdempotentConsumerIntegrationSuite extends CatsEffectSuite:
 
   private val MaxAttempts = 3
   private val Processed   = ProcessedEventsConfig("processed_events", 1.day, 1.hour)
+  private val metrics     = Metrics.unregistered()
+
+  private def recorded(topic: String, outcome: String): Long =
+    metrics.consumerRecords.labelValues(topic, topic.replace("events-", "group-"), outcome).get().toLong
 
   /** Records every handler run per event id; `Boom` always fails, `Flaky` fails twice, then succeeds. */
   private val runs = ConcurrentHashMap[UUID, Int]()
@@ -78,7 +83,7 @@ class IdempotentConsumerIntegrationSuite extends CatsEffectSuite:
       )
       TestKafka.createTopic(bootstrap, topic) >> TestKafka.createTopic(bootstrap, dlq) >>
         IdempotentConsumer
-          .runInBackground(db(), KafkaConfig(bootstrap, 10.seconds), config, Processed, handler, IO.unit)
+          .runInBackground(db(), KafkaConfig(bootstrap, 10.seconds), config, Processed, handler, IO.unit, metrics)
           .use(_ => body(topic, dlq))
     }
 
@@ -106,8 +111,9 @@ class IdempotentConsumerIntegrationSuite extends CatsEffectSuite:
         first  <- envelope(agg)
         second <- envelope(agg)
         key = agg.toString
-        _         <- send(topic, List(key -> json(first), key -> json(first), key -> json(second)))
-        _         <- eventually("both events")(appliedCount(agg).map(_ == 2))
+        _ <- send(topic, List(key -> json(first), key -> json(first), key -> json(second)))
+        _ <- eventually("both events")(appliedCount(agg).map(_ == 2))
+        _ <- eventually("the outcome metrics")(IO(recorded(topic, "applied") == 2 && recorded(topic, "duplicate") == 1))
         firstRows <- sql"select count(*) from applied where event_id = ${first.eventId}"
           .query[Int]
           .unique
@@ -151,9 +157,11 @@ class IdempotentConsumerIntegrationSuite extends CatsEffectSuite:
         key = agg.toString
         _    <- send(topic, List(key -> json(before), key -> "not json at all", key -> json(after)))
         _    <- eventually("the events around the poison message")(appliedCount(agg).map(_ == 2))
+        _    <- eventually("the outcome metrics")(IO(recorded(topic, "applied") == 2))
         dead <- TestKafka.readAll(bootstrap, dlq, idle = 5.seconds)
       yield
         assertEquals(dead.map(_.value), List("not json at all"))
+        assertEquals(recorded(topic, "dead_lettered"), 1L)
         val r = dead.head
         assertEquals(r.key, key)
         assertEquals(header(r, "dlq-original-topic"), Some(topic))

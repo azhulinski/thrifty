@@ -39,6 +39,11 @@ object Outbox:
     (fr"select aggregate_id, seq from" ++ ident(table) ++
       fr"where published_at is null and" ++ Fragments.in(fr"aggregate_id", aggregates)).query[(UUID, Long)].to[List]
 
+  /** Unpublished rows and the age in seconds of the oldest (0 when none); uses the partial unpublished index. */
+  def backlog(table: String): ConnectionIO[(Long, Double)] =
+    (fr"select count(*), coalesce(extract(epoch from now() - min(created_at)), 0)::float8 from" ++ ident(table) ++
+      fr"where published_at is null").query[(Long, Double)].unique
+
   private[outbox] def markPublished(table: String, seqs: NonEmptyList[Long]): ConnectionIO[Int] =
     (fr"update" ++ ident(table) ++ fr"set published_at = now() where" ++ Fragments.in(fr"seq", seqs)).update.run
 

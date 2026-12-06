@@ -17,6 +17,7 @@ import org.typelevel.log4cats.LoggerFactory
 import org.typelevel.log4cats.slf4j.Slf4jFactory
 import resalemarket.common.CorrelationId
 import resalemarket.common.events.EventEnvelope
+import resalemarket.common.metrics.Metrics
 import resalemarket.common.outbox.{KafkaConfig, Outbox, OutboxConfig, OutboxRelay}
 import resalemarket.common.testkit.{TestKafka, TestPostgres}
 import resalemarket.listings.ListingService
@@ -129,6 +130,29 @@ class OutboxIntegrationSuite extends CatsEffectSuite:
       assertEquals(received.map(_.eventId).distinct.size, 5)
       assertEquals(received(3).payload.hcursor.get[UUID]("orderId"), Right(orderB))
       assertEquals(received(4).payload.hcursor.get[BigDecimal]("price"), Right(BigDecimal("80.00")))
+
+  test("backlog and published counts are measured; records carry the correlation id as a header"):
+    val metrics      = Metrics.unregistered()
+    def backlogGauge = metrics.outboxBacklog.labelValues("outbox").get()
+    for
+      topic   <- newTopic
+      ids     <- List("trace-1", "trace-2", "trace-3").traverse(createListing)
+      backlog <- Outbox.backlog("outbox").transact(db())
+      _       <- OutboxRelay.runInBackground(db(), kafkaConfig, outboxConfig(topic), IO.unit, metrics).surround {
+        awaitPublished(ids) >>
+          (IO.sleep(200.millis) >> IO(backlogGauge)).iterateUntil(_ == 0.0).timeout(15.seconds)
+      }
+      records <- TestKafka.readAll(bootstrap, topic).map(_.filter(r => ids.contains(UUID.fromString(r.key))))
+    yield
+      assert(backlog._1 >= 3 && backlog._2 >= 0.0, backlog)
+      assert(metrics.outboxPublished.labelValues(topic).get() >= 3.0)
+      assertEquals(
+        records
+          .map(r => r.headers(CorrelationId.Header.toString).map(_.as[String]))
+          .sortBy(_.mkString), // one partition per listing
+        List("trace-1", "trace-2", "trace-3").map(Some(_))
+      )
+      assertEquals(records.map(_.headers("event-type").map(_.as[String])), List.fill(3)(Some("ListingCreated")))
 
   test("while Kafka is down changes still commit; events go out once it is back"):
     for

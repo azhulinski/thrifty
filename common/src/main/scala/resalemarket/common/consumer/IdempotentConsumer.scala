@@ -7,6 +7,7 @@ import doobie.implicits.*
 import org.typelevel.log4cats.LoggerFactory
 import pureconfig.ConfigReader
 import resalemarket.common.events.EventEnvelope
+import resalemarket.common.metrics.Metrics
 import resalemarket.common.outbox.KafkaConfig
 
 import scala.concurrent.duration.FiniteDuration
@@ -41,11 +42,12 @@ object IdempotentConsumer:
       config: ConsumerConfig,
       processed: ProcessedEventsConfig,
       handler: EventEnvelope => ConnectionIO[Unit],
-      ready: IO[Unit]
+      ready: IO[Unit],
+      metrics: Metrics = Metrics.unregistered()
   )(using lf: LoggerFactory[IO]): Resource[IO, Unit] =
     val logger   = lf.getLoggerFromName(s"consumer-${config.topic}")
     val cleaning = (IO.sleep(processed.cleanupInterval) >> cleanupOnce(xa, processed)
       .flatMap(n => logger.info(s"Deleted $n processed-event ids").whenA(n > 0))
       .handleErrorWith(e => logger.warn(s"Processed-events cleanup failed: ${e.getMessage}"))).foreverM
     cleaning.background >>
-      EventConsumer.runInBackground(kafka, config, applyOnce(xa, processed.table, _, handler), ready)
+      EventConsumer.runInBackground(kafka, config, applyOnce(xa, processed.table, _, handler), ready, metrics = metrics)

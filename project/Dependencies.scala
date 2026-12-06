@@ -18,6 +18,7 @@ object Dependencies {
     val munitCE         = "2.2.1"
     val testcontainersS = "0.44.1"
     val testcontainers  = "2.0.5"
+    val prometheus      = "1.10.0"
   }
 
   val catsEffect = "org.typelevel" %% "cats-effect" % V.catsEffect
@@ -52,6 +53,12 @@ object Dependencies {
   val logging = Seq(
     "org.typelevel" %% "log4cats-slf4j"  % V.log4cats,
     "ch.qos.logback" % "logback-classic" % V.logback
+  )
+
+  val metrics = Seq(
+    "io.prometheus" % "prometheus-metrics-core"                   % V.prometheus,
+    "io.prometheus" % "prometheus-metrics-exposition-textformats" % V.prometheus,
+    "io.prometheus" % "prometheus-metrics-instrumentation-jvm"    % V.prometheus
   )
 
   val kafka = "com.github.fd4s" %% "fs2-kafka" % V.fs2Kafka

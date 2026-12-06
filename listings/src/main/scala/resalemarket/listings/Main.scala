@@ -8,10 +8,11 @@ import resalemarket.common.config.ConfigLoader
 import resalemarket.common.consumer.{ConsumerConfig, IdempotentConsumer, ProcessedEventsConfig}
 import resalemarket.common.db.{Database, DbConfig}
 import resalemarket.common.http.{HttpConfig, HttpServer}
+import resalemarket.common.metrics.Metrics
 import resalemarket.common.outbox.{KafkaConfig, OutboxConfig, OutboxRelay}
 import resalemarket.listings.consumer.OrderViewProjection
 import resalemarket.listings.http.ListingRoutes
-import resalemarket.listings.reconciliation.{Reconciliation, ReconciliationConfig}
+import resalemarket.listings.reconciliation.{Reconciliation, ReconciliationConfig, ReconciliationMetrics}
 
 final case class ListingsConfig(
     http: HttpConfig,
@@ -30,20 +31,28 @@ object Main extends IOApp.Simple:
   def run: IO[Unit] =
     val app = for
       config     <- ConfigLoader.load[ListingsConfig].toResource
+      metrics    <- Metrics.create.toResource
       xa         <- Database.transactor(config.db)
       migrations <- Database.migrateInBackground(xa, config.db.schema)
       service = ListingService(xa, config.outbox.table)
-      _ <- OutboxRelay.runInBackground(xa, config.kafka, config.outbox, migrations.applied)
+      _ <- OutboxRelay.runInBackground(xa, config.kafka, config.outbox, migrations.applied, metrics)
       _ <- IdempotentConsumer.runInBackground(
         xa,
         config.kafka,
         config.orderEvents,
         config.processedEvents,
         OrderViewProjection.handle,
-        migrations.applied
+        migrations.applied,
+        metrics
       )
-      _ <- Reconciliation.runInBackground(xa, service, config.reconciliation, migrations.applied)
+      _ <- Reconciliation.runInBackground(
+        xa,
+        service,
+        config.reconciliation,
+        migrations.applied,
+        ReconciliationMetrics(metrics.registry)
+      )
       readiness = List(Database.readinessCheck(xa), migrations.readiness)
-      _ <- HttpServer.withStandardRoutes("listings", config.http, readiness, ListingRoutes(service))
+      _ <- HttpServer.withStandardRoutes("listings", config.http, readiness, metrics, ListingRoutes(service))
     yield ()
     app.useForever

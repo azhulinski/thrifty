@@ -7,6 +7,7 @@ import pureconfig.ConfigReader
 import resalemarket.common.config.ConfigLoader
 import resalemarket.common.consumer.{ConsumerConfig, EventConsumer}
 import resalemarket.common.http.{HttpConfig, HttpServer}
+import resalemarket.common.metrics.Metrics
 import resalemarket.common.outbox.KafkaConfig
 import resalemarket.feed.db.{FeedRepository, FollowsRepository}
 import resalemarket.feed.http.FeedRoutes
@@ -30,6 +31,7 @@ object Main extends IOApp.Simple:
   def run: IO[Unit] =
     val app = for
       config      <- ConfigLoader.load[FeedConfig].toResource
+      metrics     <- Metrics.create.toResource
       dynamo      <- DynamoDb.client(config.dynamodb)
       tablesReady <- DynamoDb.prepareInBackground(dynamo, config.dynamodb)
       follows    = FollowsRepository(dynamo, config.dynamodb.followsTable, config.feed.followersPageSize)
@@ -40,9 +42,10 @@ object Main extends IOApp.Simple:
         config.listingEvents,
         projection,
         tablesReady,
-        DynamoDb.failureKind
+        DynamoDb.failureKind,
+        metrics
       )
       readiness = List(DynamoDb.readinessCheck(dynamo, config.dynamodb))
-      _ <- HttpServer.withStandardRoutes("feed", config.http, readiness, FeedRoutes(follows, feed))
+      _ <- HttpServer.withStandardRoutes("feed", config.http, readiness, metrics, FeedRoutes(follows, feed))
     yield ()
     app.useForever
