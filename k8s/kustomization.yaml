@@ -1,0 +1,37 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: resale-market
+
+resources:
+  - namespace.yaml
+  - infra/postgres.yaml
+  - infra/kafka.yaml
+  - infra/dynamodb.yaml
+  - services/listings.yaml
+  - services/orders.yaml
+  - services/payments-mock.yaml
+  - services/feed.yaml
+
+configMapGenerator:
+  - name: endpoints
+    literals:
+      - DB_URL=jdbc:postgresql://postgres:5432/resale
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - LISTINGS_URL=http://listings:8081
+      - PAYMENTS_URL=http://payments-mock:8083
+      - DYNAMODB_ENDPOINT=http://dynamodb:8000
+
+# Local development credentials only, the same as in application.conf and Docker Compose. A real cluster would take
+# these from a secret store (External Secrets, Sealed Secrets), never from the repository.
+secretGenerator:
+  - name: postgres-credentials
+    literals:
+      - POSTGRES_PASSWORD=postgres
+      - LISTINGS_DB_PASSWORD=listings_pw
+      - ORDERS_DB_PASSWORD=orders_pw
+
+images:
+  - { name: ghcr.io/azhulinski/resale-market-listings, newTag: dev }
+  - { name: ghcr.io/azhulinski/resale-market-orders, newTag: dev }
+  - { name: ghcr.io/azhulinski/resale-market-payments-mock, newTag: dev }
+  - { name: ghcr.io/azhulinski/resale-market-feed, newTag: dev }

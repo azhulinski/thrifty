@@ -1,0 +1,74 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+data:
+  # docker/postgres/init/01-schemas-and-users.sql, with the passwords taken from the Secret
+  01-schemas-and-users.sh: |
+    #!/bin/sh
+    set -eu
+    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+      -v listings_pw="$LISTINGS_DB_PASSWORD" -v orders_pw="$ORDERS_DB_PASSWORD" <<'SQL'
+    CREATE ROLE listings_svc LOGIN PASSWORD :'listings_pw';
+    CREATE ROLE orders_svc   LOGIN PASSWORD :'orders_pw';
+    CREATE SCHEMA listings AUTHORIZATION listings_svc;
+    CREATE SCHEMA orders   AUTHORIZATION orders_svc;
+    REVOKE ALL ON SCHEMA public FROM PUBLIC;
+    REVOKE ALL ON DATABASE resale FROM PUBLIC;
+    GRANT CONNECT ON DATABASE resale TO listings_svc, orders_svc;
+    ALTER ROLE listings_svc SET search_path = listings;
+    ALTER ROLE orders_svc   SET search_path = orders;
+    SQL
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  selector: { app: postgres }
+  ports:
+    - { name: postgres, port: 5432 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: postgres:18.7-alpine
+          env:
+            - { name: POSTGRES_DB, value: resale }
+            - { name: POSTGRES_USER, value: postgres }
+          envFrom:
+            - secretRef: { name: postgres-credentials }
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "postgres", "-d", "resale"] }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+      volumes:
+        - name: init
+          configMap: { name: postgres-init }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests: { storage: 2Gi }

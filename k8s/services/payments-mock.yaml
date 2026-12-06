@@ -1,0 +1,70 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-mock
+spec:
+  type: NodePort
+  selector: { app: payments-mock }
+  ports:
+    - { name: http, port: 8083, targetPort: http, nodePort: 30083 }
+---
+# One instance, replaced rather than rolled: payments live in memory, so two instances would disagree on lookups
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-mock
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: payments-mock }
+  template:
+    metadata:
+      labels: { app: payments-mock }
+    spec:
+      enableServiceLinks: false
+      # preStop (5 s) + HTTP drain + background work drain must fit in here
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+      containers:
+        - name: payments-mock
+          image: ghcr.io/azhulinski/resale-market-payments-mock
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 8083 }
+          envFrom:
+            - configMapRef: { name: endpoints }
+          env:
+            - { name: HTTP_SHUTDOWN_TIMEOUT, value: 10s }
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          # database, migrations (or DynamoDB): an instance that cannot serve gets no traffic, but is not restarted
+          readinessProbe:
+            httpGet: { path: /ready, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          lifecycle:
+            # keep serving while the endpoint removal reaches kube-proxy; SIGTERM comes after this
+            preStop:
+              sleep: { seconds: 5 }
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "2", memory: 768Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}

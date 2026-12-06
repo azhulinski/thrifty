@@ -155,3 +155,31 @@ Next steps, in order of value:
 1. **Poll less.** Return `Retry-After` on non-final orders so clients poll every second instead of every 250 ms, or push the result (SSE/WebSocket). Status polls are 80–95% of all flash-sale requests.
 2. **Separate the hosts.** Put PostgreSQL and the load generator on their own machines, then measure again; only then are absolute numbers meaningful.
 3. **Scale Orders horizontally.** Several instances share connection bursts behind a load balancer, which also removes the listen-backlog refusals. The saga's lease-based claiming already supports several workers (ADR 0004).
+
+## Rolling restart of Orders in Kubernetes (Stage 8)
+
+The system deployed to kind ([README](../README.md#run-in-kubernetes-kind), [ADR 0010](adr/0010-containers-kubernetes-and-ci.md)): Orders with two replicas, everything else with one, on the same laptop. During the flash sale, `kubectl rollout restart deployment/orders` replaced both pods one at a time (about 45 s). Load: 120 s of browsing and selling at the default rates, and 1500 buyers arriving over 60 s.
+
+| Run | Flash sale | Requests | Failed | Checkouts admitted | Not final | Invariant |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| 1 | 20 listings | 31,622 | 31 (Listings, see below) | 1500 / 1500 | 0 | OK |
+| 2 | 20 listings | 18,054 | 0 | 1500 / 1500 | 0 | OK |
+| 3 | 300 listings, payments with 1 s latency, 10% declined, 5% timing out | 26,234 | 0 | 1500 / 1500 | 0 | OK |
+
+Run 3 keeps hundreds of charges in flight while the pods are replaced: 292 `CONFIRMED`, 41 `CANCELLED`, 1167 `REJECTED`.
+
+After every run, `verify-flash-sale.sql` found no violation. That covers no double sale, no reservation left behind by a finished order, and no unfinished order:
+
+```
+ listings with more than one CONFIRMED order        |    0
+ CONFIRMED orders whose listing is not SOLD to them |    0
+ SOLD listings without a CONFIRMED order            |    0
+ RESERVED listings whose order has finished         |    0
+ orders not finished                                |    0
+```
+
+What made the restart clean:
+- **No lost requests to Orders.** The `preStop` sleep takes the pod out of the Service before it stops listening, and `maxUnavailable: 0` keeps the other replica serving.
+- **The saga drains.** In run 3, one terminating pod had a charge in flight. It finished 550 ms after the drain began and was saved as `CHARGE -> MARK_SOLD` with its lease released; the other replica continued the order. Before this stage the step would have been cancelled, and the order would have waited for its 30 s lease.
+
+**The Listings errors in run 1.** 31 requests to Listings (0.1%) failed with `Premature close`. Listings was not restarted, and runs 2 and 3, with the same rollout, had none. The cause is not established. A likely suspect is Docker Desktop's port forwarding into kind with the CPU saturated.

@@ -80,7 +80,8 @@ class CheckoutSagaIntegrationSuite extends CatsEffectSuite:
       concurrency = 8,
       lease = 10.seconds,
       retryInitial = 50.millis,
-      retryMax = 300.millis
+      retryMax = 300.millis,
+      drainTimeout = 1.second
     )
 
   /** A running saga worker; `paymentTimeout` is how long it waits for a charge response. */
@@ -303,3 +304,20 @@ class CheckoutSagaIntegrationSuite extends CatsEffectSuite:
       assertEquals(status, ListingStatus.SOLD)
       assertEquals(payment.map(_.status), Some(PaymentStatus.SUCCEEDED))
       assertEquals(evts, List("OrderCreated", "OrderConfirmed"))
+
+  test("a worker shutting down saves the step in flight and releases the lease: another worker continues at once"):
+    val longLease = fastSaga.copy(lease = 1.minute, drainTimeout = 10.seconds)
+    for
+      listing <- newListing
+      _       <- setPayments(Behaviour.reliable.copy(latency = 500.millis))
+      order   <- worker(longLease).surround {
+        placeOrder(listing).flatTap(o => await(fetch(o.id))(_.sagaStep.toString == "CHARGE"))
+      } // released while the charge is in flight
+      handedOver <- fetch(order.id)
+      _ = assertEquals((handedOver.status, handedOver.sagaStep.toString), (PENDING, "MARK_SOLD"))
+      _      <- setPayments(Behaviour.reliable)
+      result <- worker(longLease).surround(settled(order.id)).timeout(10.seconds) // far less than the lease
+      status <- listingStatus(listing)
+    yield
+      assertEquals(result.status, CONFIRMED)
+      assertEquals(status, ListingStatus.SOLD)

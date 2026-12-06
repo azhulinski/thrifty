@@ -1,0 +1,11 @@
+# One node; the public APIs are NodePorts mapped to the same host ports as `sbt run`, so the demo UI and Gatling work unchanged
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: resale-market
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - { containerPort: 30081, hostPort: 8081 }
+      - { containerPort: 30082, hostPort: 8082 }
+      - { containerPort: 30083, hostPort: 8083 }
+      - { containerPort: 30084, hostPort: 8084 }

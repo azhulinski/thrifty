@@ -1,7 +1,7 @@
 package resalemarket.orders.saga
 
 import cats.effect.std.Random
-import cats.effect.{IO, Resource}
+import cats.effect.{IO, Ref, Resource}
 import cats.effect.syntax.all.*
 import cats.syntax.all.*
 import doobie.*
@@ -17,7 +17,7 @@ import resalemarket.orders.domain.*
 import scala.concurrent.duration.*
 
 /** `lease` must outlast one step including its HTTP retries; after a crash, orders resume when it expires. Failed steps
-  * wait `retryInitial`, doubling up to `retryMax`.
+  * wait `retryInitial`, doubling up to `retryMax`. On shutdown, steps in flight get `drainTimeout` to finish.
   */
 final case class SagaConfig(
     pollInterval: FiniteDuration,
@@ -25,7 +25,8 @@ final case class SagaConfig(
     concurrency: Int,
     lease: FiniteDuration,
     retryInitial: FiniteDuration,
-    retryMax: FiniteDuration
+    retryMax: FiniteDuration,
+    drainTimeout: FiniteDuration
 ) derives ConfigReader
 
 final class SagaWorker(
@@ -36,23 +37,33 @@ final class SagaWorker(
     outboxTable: String,
     random: Random[IO],
     logger: StructuredLogger[IO],
-    metrics: SagaMetrics
+    metrics: SagaMetrics,
+    draining: Ref[IO, Boolean]
 ):
   private val backoff = Backoff(config.retryInitial, config.retryMax)
 
   /** Claims due orders and drives each as far as it can go now; returns how many were claimed. */
   def runOnce: IO[Int] =
-    OrderSql.claim(config.batchSize, config.lease).transact(xa).flatMap { orders =>
-      orders.parTraverseN(config.concurrency)(drive).as(orders.size)
-    }
+    draining.get.ifM(
+      IO.pure(0),
+      OrderSql.claim(config.batchSize, config.lease).transact(xa).flatMap { orders =>
+        orders.parTraverseN(config.concurrency)(drive).as(orders.size)
+      }
+    )
+
+  /** Stops claiming; steps in flight are saved with their lease released, so another instance continues at once. */
+  def drain: IO[Unit] = draining.set(true)
+
+  def isDraining: IO[Boolean] = draining.get
 
   private def drive(order: Order): IO[Unit] =
     val ctx = Map("correlationId" -> order.correlationId, "orderId" -> order.id.toString)
     for
       outcome <- execute(order)
       next = Saga.decide(order, outcome)
-      saved <- persist(order, next)
-      _     <- saved match
+      handOver <- draining.get
+      saved    <- persist(order, next, handOver)
+      _        <- saved match
         case None    => logger.warn(ctx)(s"Order ${order.id}: lease lost, skipping")
         case Some(o) =>
           next.retry match
@@ -61,7 +72,7 @@ final class SagaWorker(
                 logger.warn(ctx)(s"Order ${o.id} step ${o.step} failed (attempt ${o.attempts}): $why")
             case None =>
               logger.info(ctx)(s"Order ${o.id}: ${order.step} -> ${o.step}, status ${o.status}") >>
-                drive(o).whenA(o.step != SagaStep.DONE)
+                drive(o).whenA(o.step != SagaStep.DONE && !handOver)
     yield ()
 
   def sampleOpenOrders: IO[Unit] =
@@ -84,10 +95,10 @@ final class SagaWorker(
       case (step, _, _) => IO.raiseError(IllegalStateException(s"Order ${order.id} cannot run step $step"))
     run.handleError(e => StepOutcome.Failed(Option(e.getMessage).getOrElse(e.getClass.getSimpleName)))
 
-  private def persist(order: Order, next: Next): IO[Option[Order]] =
+  private def persist(order: Order, next: Next, handOver: Boolean): IO[Option[Order]] =
     val retrying = next.retry.isDefined
     val attempts = if retrying && next.step == order.step then order.attempts + 1 else 0
-    val lease    = Option.when(next.step != SagaStep.DONE && !retrying)(config.lease)
+    val lease    = Option.when(next.step != SagaStep.DONE && !retrying && !handOver)(config.lease)
     for
       delay   <- if retrying then Retry.jittered(backoff, order.attempts, random) else IO.pure(Duration.Zero)
       eventId <- IO.randomUUID
@@ -115,19 +126,37 @@ object SagaWorker:
   )(using
       lf: LoggerFactory[IO]
   ): IO[SagaWorker] =
-    Random
-      .scalaUtilRandom[IO]
-      .map(new SagaWorker(xa, listings, payments, config, outboxTable, _, lf.getLoggerFromName("saga"), metrics))
+    (Random.scalaUtilRandom[IO], Ref.of[IO, Boolean](false)).mapN { (random, draining) =>
+      new SagaWorker(
+        xa,
+        listings,
+        payments,
+        config,
+        outboxTable,
+        random,
+        lf.getLoggerFromName("saga"),
+        metrics,
+        draining
+      )
+    }
 
-  /** Polls once `ready` completes (e.g. migrations applied) until released. */
+  /** Polls once `ready` completes (e.g. migrations applied). On release it drains: the current round gets
+    * `drainTimeout` to finish and is then cancelled, leaving its orders to resume elsewhere when their leases expire.
+    */
   def runInBackground(worker: SagaWorker, config: SagaConfig, ready: IO[Unit])(using
       lf: LoggerFactory[IO]
   ): Resource[IO, Unit] =
     val logger = lf.getLoggerFromName("saga")
-    val loop   = worker.runOnce
+    val round  = worker.runOnce
       .handleErrorWith(e => logger.warn(s"Saga round failed: ${e.getMessage}").as(0))
       .flatMap(n => IO.sleep(config.pollInterval).whenA(n == 0))
-      .foreverM
+    def loop: IO[Unit] = worker.isDraining.ifM(IO.unit, round >> loop)
     val sampling = (worker.sampleOpenOrders.handleErrorWith(e => logger.debug(s"Sampling failed: ${e.getMessage}")) >>
       IO.sleep(5.seconds)).foreverM
-    (ready >> IO.both(loop, sampling)).background.void
+    for
+      _ <- sampling.background
+      _ <- Resource.make((ready >> loop).start) { fiber =>
+        logger.info("Saga draining") >> worker.drain >>
+          fiber.join.void.timeoutTo(config.drainTimeout, logger.warn("Saga did not drain in time") >> fiber.cancel)
+      }
+    yield ()

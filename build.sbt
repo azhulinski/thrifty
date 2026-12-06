@@ -15,8 +15,26 @@ lazy val commonSettings = Seq(
     "-Wvalue-discard"
   ) ++ (if (isCI) Seq("-Werror") else Nil),
   libraryDependencies ++= testDeps,
-  run / fork  := true,
-  Test / fork := true
+  Compile / packageDoc / publishArtifact := false,
+  run / fork                             := true,
+  Test / fork                            := true
+)
+
+// Images: ghcr.io/<owner>/resale-market-<service>:<IMAGE_TAG> (ADR 0010)
+lazy val imageRegistry = sys.env.getOrElse("IMAGE_REGISTRY", "ghcr.io/azhulinski")
+lazy val imageTag      = sys.env.getOrElse("IMAGE_TAG", "dev")
+
+def service(port: Int) = Seq(
+  Docker / packageName := s"resale-market-${name.value}",
+  Docker / version     := imageTag,
+  dockerRepository     := Some(imageRegistry),
+  dockerBaseImage      := "eclipse-temurin:17-jre",
+  dockerExposedPorts   := Seq(port),
+  dockerUpdateLatest   := false,
+  makeBatScripts       := Seq.empty,
+  dockerLabels         := Map("org.opencontainers.image.source" -> "https://github.com/azhulinski/thrifty"),
+  // heap follows the container's memory limit; an OOM ends the process so Kubernetes restarts it
+  Universal / javaOptions ++= Seq("-J-XX:MaxRAMPercentage=75", "-J-XX:+ExitOnOutOfMemoryError")
 )
 
 lazy val root = (project in file("."))
@@ -40,20 +58,24 @@ lazy val common = project
 lazy val commonDep = common % "compile->compile;test->test"
 
 lazy val listings = project
+  .enablePlugins(JavaAppPackaging, DockerPlugin)
   .dependsOn(commonDep)
-  .settings(commonSettings)
+  .settings(commonSettings, service(8081))
 
 lazy val orders = project
+  .enablePlugins(JavaAppPackaging, DockerPlugin)
   .dependsOn(commonDep, listings % "test->compile", paymentsMock % "test->compile") // real services in tests
-  .settings(commonSettings)
+  .settings(commonSettings, service(8082))
 
 lazy val paymentsMock = Project("payments-mock", file("payments-mock"))
+  .enablePlugins(JavaAppPackaging, DockerPlugin)
   .dependsOn(commonDep)
-  .settings(commonSettings)
+  .settings(commonSettings, service(8083))
 
 lazy val feed = project
+  .enablePlugins(JavaAppPackaging, DockerPlugin)
   .dependsOn(commonDep)
-  .settings(commonSettings)
+  .settings(commonSettings, service(8084))
   .settings(libraryDependencies += dynamodb)
 
 // Load tests against a running system; Gatling's Scala DSL is built for Scala 2.13 (ADR 0009)
