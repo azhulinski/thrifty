@@ -14,7 +14,7 @@ Design decisions are recorded as ADRs in [`docs/adr`](docs/adr).
 | 1. Listings | listings CRUD, keyset pagination, reserve / release / mark-sold that can sell a listing at most once and are idempotent per order ([ADR 0002](docs/adr/0002-preventing-double-selling.md)) |
 | 2. Outbox and Kafka | every listing change writes an event to an outbox table in the same transaction; a background relay publishes it to `listing-events` in a Kafka transaction, keeping per-listing order even with several relays ([ADR 0003](docs/adr/0003-transactional-outbox-with-polling-relay.md)) |
 | 3. Checkout saga | asynchronous `POST /checkout` (`202`), an orchestrated saga in Orders (reserve, charge, sell or compensate) that never compensates an unknown payment outcome and resumes after crashes; payments-mock with configurable failures ([ADR 0004](docs/adr/0004-checkout-saga.md)) |
-| 3a. Demo UI | one static page served by Orders: listings, buying, a flash sale with live counters, and a switch to make the payment provider misbehave ([ADR 0005](docs/adr/0005-minimal-demo-ui.md)) |
+| 3a. Demo UI | one static page served by Orders, with Buy, Sell and "What can go wrong" tabs: a flash sale, a declined payment and a provider outage, each checked against what should happen ([ADR 0005](docs/adr/0005-minimal-demo-ui.md)) |
 | 4. Consumers and failure handling | an idempotent Kafka consumer in `common` (dedup by `eventId`, retries, DLQ with metadata); Listings builds a local order view from `order-events` and a reconciliation job releases reservations whose order failed, only on positive evidence ([ADR 0006](docs/adr/0006-delivery-semantics.md)) |
 | 5. Feed | follows and per-user feeds in DynamoDB, built by fan-out on write from `listing-events`; idempotent through deterministic item keys, paginated, TTL-bounded ([ADR 0007](docs/adr/0007-feed-on-dynamodb.md)) |
 | 6. Observability | JSON logs carrying the correlation id across HTTP and Kafka; Prometheus metrics on `/metrics` (HTTP, outbox backlog, consumer lag and outcomes, saga, reconciliation, JVM); Prometheus and Grafana in Compose with a committed dashboard ([ADR 0008](docs/adr/0008-observability.md)) |
@@ -26,12 +26,23 @@ Design decisions are recorded as ADRs in [`docs/adr`](docs/adr).
 
 With the infrastructure and all four services running (see [Run locally](#run-locally)), open http://localhost:8082/demo.
 
-![Flash sale: 40 buyers, 1 confirmed, 39 rejected](docs/img/demo-flash-sale.png)
+Three tabs, one role or situation each. Buyer and seller are different people (Bob and Alice), each with an id kept in the browser.
 
-- **Flash sale**: lists a new item and fires N concurrent checkouts at it from different buyers; live counters show exactly one `CONFIRMED`. `http://localhost:8082/demo#flash=30` starts one on load.
-- **Listings** and **My orders**: sell an item, buy it, and watch the order go from `202 Accepted` to its final status.
-- **Payment provider**: switch payments-mock to declining (the order is `CANCELLED` and the listing released), slow or down (the order waits in `PAYMENT_UNKNOWN`, the listing stays reserved).
-- **My feed**: press Follow on a listing; that seller's next listings and sales appear in your feed (built by the Feed service from `listing-events`).
+**Buy** (you are Bob): items for sale with Buy and Follow; **My orders** shows each checkout's progress (held → payment → yours) in plain words, polled from `202 Accepted` to the final status; **My feed** shows what followed sellers list and sell (built by the Feed service from `listing-events`).
+
+![Buy tab: one order paying, one confirmed, and the feed of a followed seller](docs/img/demo-buy.png)
+
+**Sell** (you are Alice): list an item, see what buyers are doing with your listings (on sale, a buyer is paying, sold), change the price of an item still on sale.
+
+![Sell tab: listings on sale, reserved while a buyer pays, and sold](docs/img/demo-sell.png)
+
+**What can go wrong**: one-click scenarios, each stating what should happen and checking it:
+- *Flash sale*: N buyers check out one item at the same moment; exactly one gets it. `http://localhost:8082/demo#flash=30` runs one on load.
+- *Payment declined*: the order is `CANCELLED` and the item is back on sale.
+- *Payment provider down*: the order waits in `PAYMENT_UNKNOWN` with the item held; once the provider is back, the order settles from its real answer.
+- A switch for the payment provider (reliable, declines, slow, down).
+
+![Flash sale: 40 buyers, 1 sold, 39 told it's gone](docs/img/demo-flash-sale.png)
 
 It is one static HTML file with plain JavaScript, served by Orders and calling the same public APIs as any client ([ADR 0005](docs/adr/0005-minimal-demo-ui.md)). If the services are not on `localhost`, pass `?listings=<url>&payments=<url>&feed=<url>` and set `CORS_ALLOWED_ORIGINS` on Listings, payments-mock and Feed.
 

@@ -11,305 +11,325 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
-  header { padding: 20px 28px 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; }
-  header h1 { margin: 0; font-size: 22px; }
-  header p { margin: 0; color: var(--muted); }
-  main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 12px 28px 28px; max-width: 1280px; }
-  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
-  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
-  section.wide { grid-column: 1 / -1; }
+  header { padding: 16px 28px 0; border-bottom: 1px solid var(--line); background: var(--card); }
+  .top { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  .top h1 { margin: 0; font-size: 20px; }
+  .top p { margin: 0; color: var(--muted); font-size: 13px; }
+  .who { margin-left: auto; font-size: 14px; }
+  nav { display: flex; gap: 4px; margin-top: 12px; }
+  nav button { background: none; color: var(--muted); border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 8px 14px; font-weight: 600; }
+  nav button.on { color: var(--ink); border-bottom-color: var(--ink); }
+  main { padding: 20px 28px; max-width: 1200px; }
+  .tab { display: none; } .tab.on { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; }
+  #tab-wrong.on { grid-template-columns: repeat(3, 1fr); }
+  @media (max-width: 900px) { .tab.on, #tab-wrong.on { grid-template-columns: 1fr; } }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; align-self: start; }
   h2 { margin: 0 0 4px; font-size: 16px; }
   .hint { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
-  form, .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   input, select, button { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-  input[type=number] { width: 90px; }
   button { cursor: pointer; background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.ghost { background: #fff; color: var(--ink); border-color: var(--line); }
   button.small { padding: 2px 10px; font-size: 13px; }
   button:disabled { opacity: .4; cursor: default; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  th { text-align: left; color: var(--muted); font-weight: 500; }
-  th, td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
-  .num { text-align: right; font-variant-numeric: tabular-nums; }
-  .status { font-size: 12px; font-weight: 600; letter-spacing: .03em; }
-  .AVAILABLE, .CONFIRMED { color: var(--ok); }
-  .RESERVED, .PENDING { color: var(--wait); }
-  .PAYMENT_UNKNOWN { color: var(--warn); }
-  .SOLD, .REJECTED { color: var(--neutral); }
-  .CANCELLED, .error { color: var(--bad); }
-  .counters { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 10px; }
-  .counter { min-width: 110px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
-  .counter b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
-  .dots { display: flex; flex-wrap: wrap; gap: 4px; }
-  .dot { width: 14px; height: 14px; border-radius: 3px; background: var(--wait); }
+  .item { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .item:last-child { border-bottom: 0; }
+  .item .what { flex: 1; } .item .what small { display: block; color: var(--muted); }
+  .item.gone { opacity: .55; }
+  .price { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .pill { font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+  .pill.AVAILABLE, .pill.CONFIRMED { background: #e3f2ea; color: var(--ok); }
+  .pill.RESERVED, .pill.PENDING { background: #e6ebf7; color: var(--wait); }
+  .pill.PAYMENT_UNKNOWN { background: #f8ecd9; color: var(--warn); }
+  .pill.SOLD, .pill.REJECTED { background: #eceae4; color: var(--neutral); }
+  .pill.CANCELLED { background: #f6e0de; color: var(--bad); }
+  .order { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .order:last-child { border-bottom: 0; }
+  .steps { display: flex; gap: 6px; margin: 6px 0 2px; font-size: 13px; }
+  .step { flex: 1; padding: 3px 6px; border-radius: 4px; background: #f0efea; color: var(--muted); text-align: center; }
+  .step.done { background: #e3f2ea; color: var(--ok); }
+  .step.now { background: #e6ebf7; color: var(--wait); font-weight: 600; }
+  .step.warn { background: #f8ecd9; color: var(--warn); font-weight: 600; }
+  .step.fail { background: #f6e0de; color: var(--bad); }
+  .say { font-size: 13px; color: var(--muted); }
+  form { display: grid; gap: 8px; }
+  .error { color: var(--bad); font-size: 13px; min-height: 1.2em; margin: 6px 0 0; }
+  .expect { font-size: 13px; background: #f6f5f1; border-radius: 6px; padding: 6px 10px; margin: 8px 0 12px; }
+  .log { font-size: 13px; margin-top: 12px; display: grid; gap: 4px; }
+  .verdict { font-weight: 700; margin-top: 8px; }
+  .verdict.pass { color: var(--ok); } .verdict.fail { color: var(--bad); }
+  .dots { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 10px; }
+  .dot { width: 12px; height: 12px; border-radius: 3px; background: var(--wait); }
   .dot.CONFIRMED { background: var(--ok); } .dot.REJECTED { background: var(--neutral); }
   .dot.CANCELLED { background: var(--bad); } .dot.PAYMENT_UNKNOWN { background: var(--warn); }
-  #flash-result { font-weight: 600; min-height: 1.4em; margin-top: 10px; }
-  .error { font-size: 13px; min-height: 1.2em; margin: 6px 0 0; }
-  code { font-size: 13px; }
+  .provider { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
 </style>
 </head>
 <body>
 <header>
-  <h1>resale-market</h1>
-  <p>Every item is unique: whatever happens, it is sold at most once.</p>
+  <div class="top">
+    <h1>resale-market</h1>
+    <p>Every item is one of a kind: it can be sold only once.</p>
+    <div class="who" id="who"></div>
+  </div>
+  <nav>
+    <button data-tab="buy">🛒 Buy</button>
+    <button data-tab="sell">🏷️ Sell</button>
+    <button data-tab="wrong">⚡ What can go wrong</button>
+  </nav>
 </header>
 <main>
-  <section class="wide">
-    <h2>Flash sale</h2>
-    <p class="hint">Lists a new item, then fires N checkouts at it at the same moment, each from a different buyer.</p>
-    <div class="row">
-      <label>Buyers <input id="flash-n" type="number" min="2" max="200" value="30"></label>
-      <button id="flash-run">Start flash sale</button>
-      <span id="flash-listing" class="hint" style="margin:0"></span>
+  <div class="tab" id="tab-buy">
+    <section>
+      <h2>Items for sale</h2>
+      <p class="hint">Click Buy: the item is held for you while the payment runs.</p>
+      <div id="shop"></div>
+      <p class="error" id="shop-error"></p>
+    </section>
+    <div style="display:grid;gap:16px;align-self:start">
+      <section>
+        <h2>My orders</h2>
+        <div id="orders"><div class="empty">Nothing bought yet.</div></div>
+      </section>
+      <section>
+        <h2>My feed</h2>
+        <p class="hint">News from sellers you follow. It arrives a moment later, through Kafka.</p>
+        <div id="feed"></div>
+      </section>
     </div>
-    <div class="counters" id="flash-counters"></div>
-    <div class="dots" id="flash-dots"></div>
-    <div id="flash-result"></div>
-    <p class="error" id="flash-error"></p>
-  </section>
+  </div>
 
-  <section>
-    <h2>Listings</h2>
-    <p class="hint">Newest first, refreshed every 2 seconds.</p>
-    <form id="sell">
-      <input name="title" placeholder="Item title" required maxlength="200">
-      <input name="price" type="number" min="0.01" step="0.01" value="25.00" required>
-      <select name="currency"><option>EUR</option><option>USD</option></select>
-      <button>Sell</button>
-    </form>
-    <p class="error" id="sell-error"></p>
-    <table>
-      <thead><tr><th>Item</th><th class="num">Price</th><th>Status</th><th></th></tr></thead>
-      <tbody id="listings"></tbody>
-    </table>
-  </section>
+  <div class="tab" id="tab-sell">
+    <section>
+      <h2>My listings</h2>
+      <p class="hint">What buyers are doing with your items, live.</p>
+      <div id="mine"></div>
+    </section>
+    <section>
+      <h2>Sell an item</h2>
+      <form id="sell">
+        <input name="title" placeholder="What are you selling?" required maxlength="200">
+        <div style="display:flex;gap:8px">
+          <input name="price" type="number" min="0.01" step="0.01" placeholder="Price" required style="flex:1">
+          <select name="currency"><option>EUR</option><option>USD</option></select>
+        </div>
+        <button>List it</button>
+      </form>
+      <p class="error" id="sell-error"></p>
+    </section>
+  </div>
 
-  <section>
-    <h2>My orders</h2>
-    <p class="hint">Checkout returns <code>202 Accepted</code> at once; the status is polled until it is final.</p>
-    <table>
-      <thead><tr><th>Item</th><th class="num">Amount</th><th>Status</th><th>Detail</th></tr></thead>
-      <tbody id="orders"></tbody>
-    </table>
-    <p class="error" id="buy-error"></p>
-
-    <h2 style="margin-top:22px">Payment provider</h2>
-    <p class="hint">Switch the fake provider to see compensation (declines) and <code>PAYMENT_UNKNOWN</code> (slow, down).</p>
-    <div class="row">
+  <div class="tab" id="tab-wrong">
+    <section>
+      <h2>Flash sale</h2>
+      <p class="hint">Alice lists one item, then <input id="flash-n" type="number" min="2" max="200" value="30" style="width:64px;padding:2px 6px"> buyers click Buy at the same moment.</p>
+      <div class="expect">Expect: exactly 1 buyer gets it, everyone else is told it's gone.</div>
+      <button data-run="flash">Run</button>
+      <div class="dots" id="flash-dots"></div>
+      <div class="log" id="flash-log"></div>
+    </section>
+    <section>
+      <h2>Payment declined</h2>
+      <p class="hint">The provider declines Bob's card.</p>
+      <div class="expect">Expect: order cancelled, item back on sale for others.</div>
+      <button data-run="declined">Run</button>
+      <div class="log" id="declined-log"></div>
+    </section>
+    <section>
+      <h2>Payment provider down</h2>
+      <p class="hint">Bob buys while the provider is unreachable, so nobody knows whether he was charged.</p>
+      <div class="expect">Expect: the order waits as "payment unknown" and the item stays held. Nothing is cancelled until the provider answers.</div>
+      <button data-run="down">Run</button>
+      <div class="log" id="down-log"></div>
+    </section>
+    <section class="provider">
+      <b>Payment provider now:</b>
       <select id="provider">
         <option value="custom" hidden>as configured</option>
-        <option value="reliable">Reliable</option>
-        <option value="declines">Declines every charge</option>
-        <option value="slow">Slow (5 s, longer than the saga waits)</option>
-        <option value="down">Down</option>
+        <option value="reliable">✔ reliable</option>
+        <option value="declines">✖ declines every card</option>
+        <option value="slow">🐢 slow (longer than the shop waits)</option>
+        <option value="down">⛔ down</option>
       </select>
-      <span id="provider-state" class="hint" style="margin:0"></span>
-    </div>
-    <p class="error" id="provider-error"></p>
-  </section>
-
-  <section class="wide">
-    <h2>My feed</h2>
-    <p class="hint">New listings and sales from sellers you follow (Follow in the listings table). Built by the Feed service from <code>listing-events</code>, so it lags a moment behind.</p>
-    <table>
-      <thead><tr><th>When</th><th>What</th><th>Item</th><th class="num">Price</th></tr></thead>
-      <tbody id="feed"></tbody>
-    </table>
-    <p class="error" id="feed-error"></p>
-  </section>
+      <span class="say" id="provider-state"></span>
+    </section>
+  </div>
 </main>
 
 <script>
 "use strict";
-// Override with ?listings=...&payments=... when the services are not on localhost.
+// Override with ?listings=...&payments=...&feed=... when the services are not on localhost.
 const params = new URLSearchParams(location.search);
 const LISTINGS = params.get("listings") || `${location.protocol}//${location.hostname}:8081`;
 const PAYMENTS = params.get("payments") || `${location.protocol}//${location.hostname}:8083`;
 const FEED = params.get("feed") || `${location.protocol}//${location.hostname}:8084`;
 const FINAL = new Set(["CONFIRMED", "CANCELLED", "REJECTED"]);
-const ORDER_STATES = ["PENDING", "PAYMENT_UNKNOWN", "CONFIRMED", "REJECTED", "CANCELLED"];
-
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const persistentId = key => localStorage[key] || (localStorage[key] = crypto.randomUUID());
-const me = { seller: persistentId("demo-seller"), buyer: persistentId("demo-buyer") };
-const titles = new Map();
+const keep = (k, f) => localStorage[k] || (localStorage[k] = f());
+const alice = keep("demo-alice", () => crypto.randomUUID());
+const bob = keep("demo-bob", () => crypto.randomUUID());
+const myOrders = JSON.parse(localStorage["demo-orders"] || "[]");
 const following = new Set(JSON.parse(localStorage["demo-following"] || "[]"));
+const titles = new Map();
+const sellerName = id => id === alice ? "Alice" : id === bob ? "Bob" : `seller ${id.slice(0, 4)}`;
+const money = (a, c) => a == null ? "" : `${Number(a).toFixed(2)} ${c === "EUR" ? "€" : c}`;
 
 async function call(method, url, body, headers = {}) {
-  const res = await fetch(url, {
-    method,
-    headers: body ? { "Content-Type": "application/json", ...headers } : headers,
-    body: body ? JSON.stringify(body) : undefined
-  });
+  const res = await fetch(url, { method, headers: body ? { "Content-Type": "application/json", ...headers } : headers, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.detail || data?.title || `${method} ${url}: ${res.status}`);
   return data;
 }
-
-const createListing = (title, price, currency) =>
-  call("POST", `${LISTINGS}/listings`, { sellerId: me.seller, title, description: "Listed from the demo page", price, currency });
-
-const checkout = (listingId, buyerId) =>
-  call("POST", "/checkout", { listingId, buyerId }, { "Idempotency-Key": crypto.randomUUID() });
-
+const listItem = (seller, title, price, currency = "EUR") =>
+  call("POST", `${LISTINGS}/listings`, { sellerId: seller, title, description: "Listed from the demo", price, currency });
+const checkout = (listingId, buyerId) => call("POST", `/checkout`, { listingId, buyerId }, { "Idempotency-Key": crypto.randomUUID() });
 const getOrder = id => call("GET", `/orders/${id}`);
+const getListing = id => call("GET", `${LISTINGS}/listings/${id}`);
+async function untilFinal(o, onChange, stopWhen = () => false) {
+  while (!FINAL.has(o.status) && !stopWhen(o)) { await sleep(400); try { o = await getOrder(o.id); onChange?.(o); } catch {} }
+  return o;
+}
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const pill = s => el("span", `pill ${s}`, s.replace("_", " "));
 
-async function untilFinal(order, onChange) {
-  while (!FINAL.has(order.status)) {
-    await sleep(400);
-    try { order = await getOrder(order.id); onChange(order); } catch { /* keep polling */ }
+// Tabs
+const WHO = { buy: "You are 🧑 <b>Bob</b>, a buyer", sell: "You are 🧑‍💼 <b>Alice</b>, a seller", wrong: "Situations that are hard to create by hand, and what the shop does about them" };
+function show(tab) {
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("on", t.id === `tab-${tab}`));
+  $("who").innerHTML = WHO[tab];
+  location.hash = tab;
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => show(b.dataset.tab));
+
+// Buy
+const LISTING_SAYS = { RESERVED: "held: someone is paying for it", SOLD: "sold" };
+async function refreshShop() {
+  try {
+    const page = await call("GET", `${LISTINGS}/listings?limit=20`);
+    page.items.forEach(l => titles.set(l.id, l.title));
+    $("shop").replaceChildren(...page.items.map(l => {
+      const row = el("div", `item ${l.status === "AVAILABLE" ? "" : "gone"}`);
+      const what = el("div", "what", l.title);
+      what.append(el("small", null, `by ${sellerName(l.sellerId)}${LISTING_SAYS[l.status] ? " · " + LISTING_SAYS[l.status] : ""}`));
+      row.append(what, el("span", "price", money(l.price, l.currency)));
+      if (l.status === "AVAILABLE") {
+        const buy = el("button", "small", "Buy");
+        buy.onclick = () => bobBuys(l.id);
+        row.append(buy);
+      }
+      if (l.sellerId !== bob) {
+        const f = el("button", "small ghost", following.has(l.sellerId) ? `Unfollow ${sellerName(l.sellerId)}` : `Follow ${sellerName(l.sellerId)}`);
+        f.onclick = () => toggleFollow(l.sellerId);
+        row.append(f);
+      }
+      return row;
+    }));
+    if (!page.items.length) $("shop").replaceChildren(el("div", "empty", "Nothing for sale. List something on the Sell tab."));
+    $("shop-error").textContent = "";
+  } catch (e) { $("shop-error").textContent = e.message; }
+}
+
+function progress(o) {
+  const s = o.sagaStep, st = o.status;
+  const reserve = s === "RESERVE" ? "now" : st === "REJECTED" ? "fail" : "done";
+  let pay = "", done = "", say;
+  if (st === "REJECTED") { pay = done = ""; say = "Someone else got it first. You were not charged."; }
+  else if (s === "RESERVE") say = "Holding the item for you…";
+  else if (st === "PAYMENT_UNKNOWN") { pay = "warn"; say = "The payment provider isn't answering. We don't know yet if you were charged, so the item stays held for you and we keep asking."; }
+  else if (s === "CHARGE" || s === "CHECK_PAYMENT") { pay = "now"; say = "The item is held for you while the payment runs."; }
+  else if (st === "CANCELLED") { pay = "fail"; done = "fail"; say = `Payment didn't go through${o.lastError ? ` (${o.lastError})` : ""}. The item went back on sale.`; }
+  else if (s === "MARK_SOLD") { pay = "done"; done = "now"; say = "Paid. Marking the item as sold…"; }
+  else if (st === "CONFIRMED") { pay = "done"; done = "done"; say = "It's yours."; }
+  return { reserve, pay, done, say };
+}
+
+function renderOrder(box, o) {
+  const p = progress(o);
+  box.replaceChildren();
+  const head = el("div", "item"); head.style.padding = "0"; head.style.border = "0";
+  head.append(el("div", "what", titles.get(o.listingId) || "item"), el("span", "price", money(o.amount, o.currency)), pill(o.status));
+  const steps = el("div", "steps");
+  steps.append(el("div", `step ${p.reserve}`, "1 · held"), el("div", `step ${p.pay}`, "2 · payment"), el("div", `step ${p.done}`, "3 · yours"));
+  box.append(head, steps, el("div", "say", p.say));
+}
+
+const orderBoxes = new Map();
+function trackOrder(o) {
+  if (!orderBoxes.has(o.id)) {
+    if (!orderBoxes.size) $("orders").replaceChildren();
+    const box = el("div", "order");
+    orderBoxes.set(o.id, box);
+    $("orders").prepend(box);
   }
-  return order;
+  renderOrder(orderBoxes.get(o.id), o);
 }
 
-function cell(row, text, cls) {
-  const td = row.insertCell();
-  td.textContent = text;
-  if (cls) td.className = cls;
-  return td;
-}
-
-const money = (amount, currency) => amount == null ? "" : `${Number(amount).toFixed(2)} ${currency}`;
-
-// Listings
-async function refreshListings() {
+async function bobBuys(listingId) {
   try {
-    const page = await call("GET", `${LISTINGS}/listings?limit=15`);
-    const body = $("listings");
-    body.replaceChildren();
-    for (const l of page.items) {
-      titles.set(l.id, l.title);
-      const row = body.insertRow();
-      cell(row, l.title);
-      cell(row, money(l.price, l.currency), "num");
-      cell(row, l.status, `status ${l.status}`);
-      const buy = document.createElement("button");
-      buy.className = "small";
-      buy.textContent = "Buy";
-      buy.disabled = l.status !== "AVAILABLE";
-      buy.onclick = () => buyOne(l.id);
-      const follow = document.createElement("button");
-      follow.className = "small";
-      follow.textContent = following.has(l.sellerId) ? "Unfollow" : "Follow";
-      follow.title = "seller " + l.sellerId.slice(0, 8);
-      follow.onclick = () => toggleFollow(l.sellerId);
-      const actions = row.insertCell();
-      actions.style.whiteSpace = "nowrap";
-      actions.append(buy, " ", follow);
-    }
-    $("sell-error").textContent = "";
-  } catch (e) {
-    $("sell-error").textContent = `Listings unreachable at ${LISTINGS}: ${e.message}`;
-  }
+    const o = await checkout(listingId, bob);
+    myOrders.unshift(o.id); localStorage["demo-orders"] = JSON.stringify(myOrders.slice(0, 20));
+    trackOrder(o); refreshShop();
+    await untilFinal(o, trackOrder); refreshShop();
+  } catch (e) { $("shop-error").textContent = e.message; }
 }
 
-$("sell").onsubmit = async e => {
-  e.preventDefault();
-  const f = new FormData(e.target);
-  try {
-    await createListing(f.get("title"), f.get("price"), f.get("currency"));
-    e.target.reset();
-    refreshListings();
-  } catch (err) { $("sell-error").textContent = err.message; }
-};
-
-// My orders
-async function buyOne(listingId) {
-  $("buy-error").textContent = "";
-  try {
-    const row = $("orders").insertRow(0);
-    const render = o => {
-      row.replaceChildren();
-      cell(row, titles.get(o.listingId) || o.listingId);
-      cell(row, money(o.amount, o.currency), "num");
-      cell(row, o.status, `status ${o.status}`);
-      cell(row, o.lastError || o.sagaStep.toLowerCase().replace("_", " "), "hint");
-    };
-    const order = await checkout(listingId, me.buyer);
-    render(order);
-    refreshListings();
-    await untilFinal(order, render);
-    refreshListings();
-  } catch (e) { $("buy-error").textContent = e.message; }
-}
-
-// Flash sale
-function drawFlash(orders) {
-  const counts = Object.fromEntries(ORDER_STATES.map(s => [s, 0]));
-  orders.forEach(o => counts[o.status]++);
-  $("flash-counters").replaceChildren(...ORDER_STATES.map(s => {
-    const c = document.createElement("div");
-    c.className = "counter";
-    const n = document.createElement("b");
-    n.className = s;
-    n.textContent = counts[s];
-    c.append(n, s.replace("_", " ").toLowerCase());
-    return c;
-  }));
-  $("flash-dots").replaceChildren(...orders.map(o => {
-    const d = document.createElement("span");
-    d.className = `dot ${o.status}`;
-    d.title = o.status;
-    return d;
-  }));
-  return counts;
-}
-
-async function flashSale(n) {
-  $("flash-run").disabled = true;
-  $("flash-error").textContent = "";
-  $("flash-result").textContent = "";
-  try {
-    const listing = await createListing(`Flash sale item ${new Date().toLocaleTimeString()}`, "99.00", "EUR");
-    $("flash-listing").textContent = `Listing ${listing.id.slice(0, 8)}…`;
-    refreshListings();
-    const buyers = Array.from({ length: n }, () => crypto.randomUUID());
-    const orders = await Promise.all(buyers.map(b => checkout(listing.id, b)));
-    drawFlash(orders);
-    await Promise.all(orders.map((o, i) => untilFinal(o, u => { orders[i] = u; drawFlash(orders); })));
-    const counts = drawFlash(orders);
-    const after = await call("GET", `${LISTINGS}/listings/${listing.id}`);
-    $("flash-result").textContent =
-      `${n} buyers: ${counts.CONFIRMED} confirmed, ${counts.REJECTED} rejected, ${counts.CANCELLED} cancelled. ` +
-      `The listing is ${after.status}.`;
-    refreshListings();
-  } catch (e) {
-    $("flash-error").textContent = e.message;
-  } finally {
-    $("flash-run").disabled = false;
+async function restoreOrders() {
+  for (const id of myOrders.slice(0, 8).reverse()) {
+    try { const o = await getOrder(id); trackOrder(o); if (!FINAL.has(o.status)) untilFinal(o, trackOrder); } catch {}
   }
 }
 
-$("flash-run").onclick = () => flashSale(Math.max(2, Math.min(200, Number($("flash-n").value) || 30)));
-
-// Feed
 async function toggleFollow(seller) {
-  const method = following.has(seller) ? "DELETE" : "POST";
+  const m = following.has(seller) ? "DELETE" : "POST";
   try {
-    await call(method, `${FEED}/users/${me.buyer}/follows/${seller}`);
-    method === "POST" ? following.add(seller) : following.delete(seller);
+    await call(m, `${FEED}/users/${bob}/follows/${seller}`);
+    m === "POST" ? following.add(seller) : following.delete(seller);
     localStorage["demo-following"] = JSON.stringify([...following]);
-    refreshListings();
-  } catch (e) { $("feed-error").textContent = e.message; }
+    refreshShop(); refreshFeed();
+  } catch (e) { $("shop-error").textContent = e.message; }
 }
 
 async function refreshFeed() {
   try {
-    const page = await call("GET", `${FEED}/users/${me.buyer}/feed?limit=10`);
-    $("feed").replaceChildren(...page.items.map(i => {
-      const row = document.createElement("tr");
-      cell(row, new Date(i.occurredAt).toLocaleTimeString(), "hint");
-      cell(row, i.kind === "SOLD" ? "sold" : "new listing", `status ${i.kind === "SOLD" ? "SOLD" : "AVAILABLE"}`);
-      cell(row, i.title || i.listingId.slice(0, 8));
-      cell(row, money(i.price, i.currency), "num");
+    const page = await call("GET", `${FEED}/users/${bob}/feed?limit=8`);
+    $("feed").replaceChildren(...page.items.map(i => el("div", "item",
+      `${new Date(i.occurredAt).toLocaleTimeString()} · ${sellerName(i.sellerId)} ${i.kind === "SOLD" ? "sold" : "listed"} "${i.title || "an item"}" ${money(i.price, i.currency)}`)));
+    if (!page.items.length) $("feed").replaceChildren(el("div", "empty", following.size ? "Nothing new yet." : "Follow a seller to see their news here."));
+  } catch (e) { $("feed").replaceChildren(el("div", "error", e.message)); }
+}
+
+// Sell
+const MINE_SAYS = { AVAILABLE: "on sale", RESERVED: "a buyer is paying right now", SOLD: "sold, money is yours" };
+async function refreshMine() {
+  try {
+    const page = await call("GET", `${LISTINGS}/listings?sellerId=${alice}&limit=20`);
+    $("mine").replaceChildren(...page.items.map(l => {
+      const row = el("div", "item");
+      const what = el("div", "what", l.title);
+      what.append(el("small", null, MINE_SAYS[l.status]));
+      row.append(what, el("span", "price", money(l.price, l.currency)), pill(l.status));
+      if (l.status === "AVAILABLE") {
+        const b = el("button", "small ghost", "Change price");
+        b.onclick = async () => {
+          const p = prompt(`New price for "${l.title}"`, l.price);
+          if (!p) return;
+          try { await call("PATCH", `${LISTINGS}/listings/${l.id}`, { price: p }); refreshMine(); } catch (e) { $("sell-error").textContent = e.message; }
+        };
+        row.append(b);
+      }
       return row;
     }));
-    $("feed-error").textContent = "";
-  } catch (e) {
-    $("feed-error").textContent = `Feed unreachable at ${FEED}: ${e.message}`;
-  }
+    if (!page.items.length) $("mine").replaceChildren(el("div", "empty", "You have nothing on sale yet."));
+  } catch (e) { $("sell-error").textContent = e.message; }
 }
+$("sell").onsubmit = async e => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try { await listItem(alice, f.get("title"), f.get("price"), f.get("currency")); e.target.reset(); refreshMine(); $("sell-error").textContent = ""; }
+  catch (err) { $("sell-error").textContent = err.message; }
+};
 
 // Payment provider
 const MODES = {
@@ -318,36 +338,105 @@ const MODES = {
   slow: { latencyMs: 5000, failureRate: 0, timeoutRate: 0, unavailable: false },
   down: { latencyMs: 100, failureRate: 0, timeoutRate: 0, unavailable: true }
 };
-
 const modeOf = b => Object.keys(MODES).find(k => Object.entries(MODES[k]).every(([f, v]) => b[f] === v)) || "custom";
-
+const behaviour = () => call("GET", `${PAYMENTS}/admin/behaviour`);
+async function setMode(mode) {
+  const b = await call("PUT", `${PAYMENTS}/admin/behaviour`, { ...(await behaviour()), ...MODES[mode] });
+  showBehaviour(b); return b;
+}
 function showBehaviour(b) {
   $("provider").value = modeOf(b);
-  $("provider-state").textContent =
-    `failure ${Math.round(b.failureRate * 100)}%, timeouts ${Math.round(b.timeoutRate * 100)}%, latency ${b.latencyMs} ms`;
+  $("provider-state").textContent = `declines ${Math.round(b.failureRate * 100)}%, timeouts ${Math.round(b.timeoutRate * 100)}%, answers in ${b.latencyMs} ms`;
+}
+$("provider").onchange = e => setMode(e.target.value).catch(err => $("provider-state").textContent = err.message);
+
+// Scenarios
+function logger(id) {
+  const box = $(id); box.replaceChildren();
+  return (text, cls) => { const l = el("div", cls, text); box.append(l); return l; };
+}
+const verdict = (log, ok, text) => log(`${ok ? "✔" : "✖"} ${text}`, `verdict ${ok ? "pass" : "fail"}`);
+
+async function runFlash() {
+  const n = Math.max(2, Math.min(200, Number($("flash-n").value) || 30));
+  const log = logger("flash-log");
+  const l = await listItem(alice, `Flash sale item ${new Date().toLocaleTimeString()}`, "99.00");
+  log(`Alice listed "${l.title}". ${n} buyers click Buy…`);
+  const orders = await Promise.all(Array.from({ length: n }, () => checkout(l.id, crypto.randomUUID())));
+  const draw = () => $("flash-dots").replaceChildren(...orders.map(o => el("span", `dot ${o.status}`)));
+  draw();
+  await Promise.all(orders.map((o, i) => untilFinal(o, u => { orders[i] = u; draw(); })));
+  const c = s => orders.filter(o => o.status === s).length;
+  const after = await getListing(l.id);
+  log(`${c("CONFIRMED")} got it · ${c("REJECTED")} told it's gone · ${c("CANCELLED")} payment failed`);
+  log(`The item is now ${after.status}.`);
+  verdict(log, c("CONFIRMED") <= 1 && (c("CONFIRMED") === 1) === (after.status === "SOLD"),
+    c("CONFIRMED") === 1 ? "Sold exactly once." : c("CONFIRMED") === 0 ? "Nobody got it (every payment failed), and it is not sold." : "Sold more than once!");
 }
 
-async function loadBehaviour() {
-  try { showBehaviour(await call("GET", `${PAYMENTS}/admin/behaviour`)); $("provider-error").textContent = ""; }
-  catch (e) { $("provider-error").textContent = `payments-mock unreachable at ${PAYMENTS}: ${e.message}`; }
-}
-
-$("provider").onchange = async e => {
+async function runDeclined() {
+  const log = logger("declined-log");
+  const before = await behaviour();
   try {
-    const current = await call("GET", `${PAYMENTS}/admin/behaviour`);
-    showBehaviour(await call("PUT", `${PAYMENTS}/admin/behaviour`, { ...current, ...MODES[e.target.value] }));
-  } catch (err) { $("provider-error").textContent = err.message; }
-};
+    await setMode("declines"); log("Provider switched to: declines every card.");
+    const l = await listItem(alice, `Lamp ${new Date().toLocaleTimeString()}`, "20.00");
+    log(`Alice listed "${l.title}". Bob clicks Buy.`);
+    const seen = [];
+    const note = o => { if (seen.at(-1) !== o.status) { seen.push(o.status); log(`order: ${o.status}`); } };
+    let o = await checkout(l.id, bob); note(o);
+    o = await untilFinal(o, note);
+    const after = await getListing(l.id);
+    log(`The lamp is ${after.status}.`);
+    verdict(log, o.status === "CANCELLED" && after.status === "AVAILABLE", o.status === "CANCELLED" && after.status === "AVAILABLE" ? "Cancelled, and the item is back on sale." : "Unexpected outcome.");
+  } finally { await call("PUT", `${PAYMENTS}/admin/behaviour`, before).then(showBehaviour); log("Provider restored."); }
+}
 
-drawFlash([]);
-refreshListings();
-loadBehaviour();
-setInterval(refreshListings, 2000);
-refreshFeed();
-setInterval(refreshFeed, 2000);
+async function runDown() {
+  const log = logger("down-log");
+  const before = await behaviour();
+  let o;
+  try {
+    await setMode("down"); log("Provider switched to: down.");
+    const l = await listItem(alice, `Bike ${new Date().toLocaleTimeString()}`, "80.00");
+    log(`Alice listed "${l.title}". Bob clicks Buy.`);
+    o = await checkout(l.id, bob);
+    const start = Date.now();
+    o = await untilFinal(o, null, u => u.status === "PAYMENT_UNKNOWN" || Date.now() - start > 30000);
+    const held = await getListing(l.id);
+    log(`order: ${o.status} · the bike is ${held.status}`);
+    verdict(log, o.status === "PAYMENT_UNKNOWN" && held.status === "RESERVED",
+      o.status === "PAYMENT_UNKNOWN" ? "Waiting, not cancelled: the item stays held." : "Unexpected outcome.");
+    const back = el("button", "small", "Bring the provider back");
+    log("").append(back);
+    await new Promise(r => back.onclick = r);
+    back.disabled = true;
+  } finally {
+    await call("PUT", `${PAYMENTS}/admin/behaviour`, { ...before, unavailable: false }).then(showBehaviour);
+  }
+  log("Provider is back. The shop asks it again on its next re-check (backoff, up to ~30 s)…");
+  o = await untilFinal(o);
+  const after = await getListing(o.listingId);
+  log(`order: ${o.status} · the bike is ${after.status}`);
+  verdict(log, FINAL.has(o.status) && (o.status === "CONFIRMED") === (after.status === "SOLD"),
+    o.status === "CANCELLED" ? "The provider never received the charge, so the order was cancelled and the bike is back on sale." : "Settled from the provider's real answer.");
+}
+
+const RUNS = { flash: runFlash, declined: runDeclined, down: runDown };
+async function run(name) {
+  document.querySelectorAll("[data-run]").forEach(x => x.disabled = true);
+  try { await RUNS[name](); }
+  catch (e) { logger(`${name}-log`)(e.message, "error"); }
+  finally { document.querySelectorAll("[data-run]").forEach(x => x.disabled = false); refreshShop(); refreshMine(); }
+}
+document.querySelectorAll("[data-run]").forEach(b => b.onclick = () => run(b.dataset.run));
+
 // #flash=N starts a flash sale on load (handy for a shared demo link)
 const auto = /^#flash=(\d+)$/.exec(location.hash);
-if (auto) flashSale(Math.max(2, Math.min(200, Number(auto[1]))));
+if (auto) { $("flash-n").value = auto[1]; show("wrong"); run("flash"); }
+else show(["buy", "sell", "wrong"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "buy");
+refreshShop().then(restoreOrders); refreshMine(); refreshFeed();
+behaviour().then(showBehaviour).catch(e => $("provider-state").textContent = e.message);
+setInterval(() => { refreshShop(); refreshMine(); refreshFeed(); }, 2000);
 </script>
 </body>
 </html>

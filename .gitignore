@@ -11,3 +11,4 @@ project/project/
 *.log
 CLAUDE.md
 TASKS.md
+.superpowers/

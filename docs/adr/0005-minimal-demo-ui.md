@@ -29,3 +29,19 @@ The project is a backend. Its interesting behaviour (one winner in a flash sale,
 - Browser-side IDs (`sellerId`, `buyerId`) live in `localStorage`, consistent with "no authentication" (README).
 - The admin endpoint of payments-mock is reachable from the browser. Acceptable for a local fake provider; a real one would never expose this.
 - When the feed exists (Stage 5), the page gets a feed view in the same style, and nothing more.
+
+## Update (2026-12-07): split by role
+
+The first page put everything on one screen, for one anonymous user who both sold and bought. Viewers could not tell what to do first, or whose side of a purchase they were looking at.
+
+**Options:**
+- Seller and buyer side by side: shows both sides of a purchase at once, but makes a busier screen.
+- A start screen with one page per role: the most obvious first step, but more clicks between roles.
+- **Tabs, one role or situation each.**
+
+**Decision:** tabs, chosen after trying a clickable throwaway version against the cluster.
+- **Buy:** you are Bob, a buyer. Orders show progress in plain words, not saga step names.
+- **Sell:** you are Alice, a seller. Listings say what buyers are doing with them.
+- **What can go wrong:** the flash sale, a declined payment and a provider outage as one-click scenarios. Each states what should happen and checks the outcome.
+
+The constraints above are unchanged: one plain-JS file, the same public APIs, and nothing demo-specific in the services. The scenarios put the payment provider back as it was when they finish.
